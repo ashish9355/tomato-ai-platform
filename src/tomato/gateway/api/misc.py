@@ -65,7 +65,10 @@ async def feedback(request: Request) -> dict[str, Any]:
     st.tracer.emit({"request_id": str(data["request_id"])[:100], "team_id": ki.team.id, "score": float(score),
                     "label": str(data.get("label") or "")[:50], "comment": str(data.get("comment") or "")[:500],
                     "ts": time.time()}, stream=st.s.feedback_stream)
-    return {"ok": True}
+    purged = None
+    if score < 0:  # a bad answer must never be served again from the cache
+        purged = await st.cache.purge_for_request(str(data["request_id"])[:100])
+    return {"ok": True, "cache_entry_purged": purged}
 
 
 @router.get("/healthz")

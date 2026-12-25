@@ -15,7 +15,7 @@ from tomato.common.catalog import Catalog, ModelSpec, get_catalog
 from tomato.common.config import get_settings
 from tomato.common.db import create_pool, migrate
 from tomato.common.embeddings import Embedder
-from tomato.common.redis import INVALIDATE_CHANNEL, create_redis
+from tomato.common.redis import INVALIDATE_CHANNEL, create_redis, warm_redis
 from tomato.common.teamstore import ensure_platform_team, fetch_routes
 from tomato.gateway.auth import KeyAuth
 from tomato.gateway.cache import ResponseCache
@@ -72,6 +72,7 @@ class AppState:
         self.pool = await create_pool(min_size=2, max_size=30)
         await migrate(self.pool)
         self.redis = create_redis()
+        await warm_redis(self.redis, self.s.redis_warm_connections)
         self.catalog = get_catalog()
         self.providers = build_providers(self.catalog)
         self.breaker = CircuitBreaker(self.redis, list(self.providers))

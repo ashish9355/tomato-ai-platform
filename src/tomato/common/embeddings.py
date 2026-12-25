@@ -9,6 +9,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
+import sys
+import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +21,19 @@ import numpy as np
 from tomato.common.config import get_settings
 
 log = logging.getLogger(__name__)
+
+
+def _lower_thread_priority() -> None:
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            k32 = ctypes.windll.kernel32
+            k32.SetThreadPriority(k32.GetCurrentThread(), -2)  # THREAD_PRIORITY_LOWEST
+        else:
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)  # Linux: per-thread nice
+    except Exception:  # pragma: no cover - best effort
+        pass
 
 
 class _HashModel:
@@ -60,7 +76,8 @@ class Embedder:
         self.backend = backend or s.embedding_backend
         self.dim = s.embedding_dim
         self._model = None
-        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="embed")
+        # Embedding is CPU-bound background work: run it at lower OS priority so the request event loop always wins.
+        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="embed", initializer=_lower_thread_priority)
         self._queue: asyncio.Queue | None = None
         self._task: asyncio.Task | None = None
         self._cache: OrderedDict[str, np.ndarray] = OrderedDict()
@@ -68,13 +85,19 @@ class Embedder:
         self.max_batch = max_batch
         self.max_wait = max_wait_ms / 1000
         self.last_batch_ms = 0.0
+        self.backlog_limit = s.embedding_backlog_limit
+
+    @property
+    def overloaded(self) -> bool:
+        """Backpressure signal: callers with a fallback (the semantic cache) should skip embedding."""
+        return self._queue is not None and self._queue.qsize() >= self.backlog_limit
 
     def _load(self):
         if self._model is None:
             s = get_settings()
             if self.backend == "fastembed":
                 t0 = time.perf_counter()
-                self._model = _FastEmbedModel(s.embedding_model, s.fastembed_cache_dir, threads=None)
+                self._model = _FastEmbedModel(s.embedding_model, s.fastembed_cache_dir, threads=s.embedding_threads)
                 log.info("loaded embedding model %s in %.1fs", s.embedding_model, time.perf_counter() - t0)
             else:
                 self._model = _HashModel(self.dim)

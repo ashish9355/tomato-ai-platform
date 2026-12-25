@@ -1,0 +1,76 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  unit:
+    name: lint + unit tests
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - run: uv run ruff check src tests
+      - run: uv run pytest -q
+        env:
+          TEST_REDIS_URL: redis://localhost:6379/15
+
+  e2e:
+    name: end-to-end (gateway + mock providers + OpenAI SDK)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: { POSTGRES_USER: tomato, POSTGRES_PASSWORD: tomato, POSTGRES_DB: tomato }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tomato" --health-interval 3s --health-retries 30
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://tomato:tomato@localhost:5432/tomato
+      REDIS_URL: redis://localhost:6379/0
+      MOCK_PROVIDER_ENABLED: "true"
+      OLLAMA_ENABLED: "false"
+      EMBEDDING_BACKEND: hash
+      TOMATO_EVAL_HOOKS: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen
+      - name: start gateway
+        run: |
+          nohup uv run uvicorn tomato.gateway.main:app --port 8000 > gateway.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf localhost:8000/healthz && break; sleep 1; done
+      - run: uv run python scripts/smoke.py --base http://localhost:8000
+      - if: failure()
+        run: cat gateway.log
+
+  admin-ui:
+    name: admin UI build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: admin-ui/package-lock.json
+      - run: npm ci
+      - run: npm run build

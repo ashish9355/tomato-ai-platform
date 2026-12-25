@@ -1,6 +1,6 @@
 """End-to-end smoke test against a running gateway (uses the official OpenAI SDK + the eval hooks).
 
-    python scripts/smoke.py --base http://localhost:8000
+    python scripts/smoke.py --base http://127.0.0.1:8000
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default="http://localhost:8000")
+    ap.add_argument("--base", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default="auto")
     args = ap.parse_args()
     base = args.base.rstrip("/")
@@ -99,6 +99,26 @@ def main() -> int:
     time.sleep(0.5)
     raw = client.chat.completions.with_raw_response.create(model=args.model, messages=q, temperature=0)
     check("cache hit", (raw.headers.get("x-tomato-cache") or "").startswith("hit"), raw.headers.get("x-tomato-cache"))
+    fb = http.post("/v1/feedback", headers={"Authorization": f"Bearer {key}"},
+                   json={"request_id": raw.headers.get("x-tomato-request-id"), "score": -1}).json()
+    raw = client.chat.completions.with_raw_response.create(model=args.model, messages=q, temperature=0)
+    check("negative feedback purges cache entry", fb.get("cache_entry_purged") is not None
+          and not (raw.headers.get("x-tomato-cache") or "").startswith("hit"), f"{fb} then {raw.headers.get('x-tomato-cache')}")
+
+    # 7b. semantic tier: a paraphrase may hit, a different order number must never hit
+    stamp = f"{time.time():.0f}"
+    base_q = f"How long does a refund take for order {stamp}?"
+    client.chat.completions.create(model=args.model, messages=[{"role": "user", "content": base_q}], temperature=0)
+    time.sleep(1.0)
+    raw = client.chat.completions.with_raw_response.create(
+        model=args.model, messages=[{"role": "user", "content": f"how long does refund take for order {stamp}"}], temperature=0)
+    sem = raw.headers.get("x-tomato-cache") or ""
+    print(f"[INFO] semantic paraphrase -> {sem} similarity={raw.headers.get('x-tomato-cache-similarity')}")
+    raw = client.chat.completions.with_raw_response.create(
+        model=args.model, messages=[{"role": "user", "content": f"How long does a refund take for order {int(stamp) + 1}?"}],
+        temperature=0)
+    check("cache never serves a different order number", not (raw.headers.get("x-tomato-cache") or "").startswith("hit"),
+          raw.headers.get("x-tomato-cache"))
 
     # 8. blocked topic -> 400 with clear error
     resp = http.post("/v1/chat/completions", headers={"Authorization": f"Bearer {key}"},

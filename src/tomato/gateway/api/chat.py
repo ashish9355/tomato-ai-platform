@@ -8,6 +8,8 @@ after the response is decided and never block it (fire-and-forget tasks + an in-
 """
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import time
 import uuid
@@ -325,11 +327,41 @@ def _maybe_shadow(st: AppState, rc: ReqCtx, plan: Plan, body: dict[str, Any], ou
     }, stream=st.s.shadow_stream)
 
 
-async def _store_cache(st: AppState, key: CacheKey, resp: dict[str, Any], model: str) -> None:
+async def _store_cache(st: AppState, key: CacheKey, resp: dict[str, Any], model: str, request_id: str) -> None:
     try:
-        await st.cache.store(key, resp, model)
+        entry_id = await st.cache.store(key, resp, model)
+        await st.cache.link_request(request_id, entry_id)
     except Exception as e:  # cache writes are best effort
         log.warning("cache store failed: %s", e)
+
+
+class _SemanticHit(Exception):
+    """Raised from the provider path when the hedged semantic lookup won the race."""
+
+    def __init__(self, hit: CacheHit):
+        self.hit = hit
+
+
+def _hit_or_none(task: asyncio.Task | None) -> CacheHit | None:
+    if task is None or not task.done() or task.cancelled():
+        return None
+    if task.exception() is not None:
+        log.warning("semantic cache lookup failed: %s", task.exception())
+        return None
+    return task.result()
+
+
+async def _race(work: asyncio.Future, sem: asyncio.Task | None) -> Any:
+    """Await provider ``work``; if the semantic lookup returns a safe hit first, cancel the provider and raise."""
+    if sem is not None and not sem.done():
+        await asyncio.wait({work, sem}, return_when=asyncio.FIRST_COMPLETED)
+    hit = _hit_or_none(sem) if not work.done() else None
+    if hit is not None:
+        work.cancel()
+        with contextlib.suppress(BaseException):
+            await work
+        raise _SemanticHit(hit)
+    return await work
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -458,6 +490,7 @@ async def _handle(st: AppState, request: Request, rc: ReqCtx) -> Response:
               or chaos.active or rc.is_shadow)
     reason = ResponseCache.ineligible_reason(team, body, bypass)
     ckey: CacheKey | None = None
+    sem_task: asyncio.Task | None = None
     if reason is None:
         route_key = f"model:{plan.primary.id}" if plan.pinned else f"route:{plan.route}:{plan.ab_variant or ''}"
         ckey = st.cache.build_key(team, route_key, body, rc.prompt_ref)
@@ -465,24 +498,42 @@ async def _handle(st: AppState, request: Request, rc: ReqCtx) -> Response:
             ckey.embedding = last_emb
         hit: CacheHit | None = None
         try:
-            hit = await st.cache.lookup(ckey)
+            hit = await st.cache.exact_lookup(ckey)
+            if hit is None:
+                # Hedged semantic lookup: give it a few ms, then let the provider call race it.
+                sem_task = asyncio.ensure_future(st.cache.semantic_lookup(ckey))
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(asyncio.shield(sem_task), st.s.cache_semantic_hedge_ms / 1000)
+                if sem_task.done():
+                    hit, sem_task = _hit_or_none(sem_task), None
         except Exception as e:
             log.warning("cache lookup failed, falling through to provider: %s", e)
+            sem_task = None
         rc.mark("cache")
         if hit is not None:
             CACHE.labels(team.name, f"hit_{hit.kind}").inc()
             return _serve_hit(st, rc, team, hit, vault, include_usage)
-        CACHE.labels(team.name, "miss").inc()
-        rc.cache = "miss"
+        rc.cache, rc.cache_reason = "miss", ckey.skipped or ("semantic_hedged" if sem_task else None)
     elif reason == "bypass":
         rc.cache = "bypass"
     else:
         rc.cache, rc.cache_reason = "ineligible", reason
 
-    # Provider call -------------------------------------------------------------------------------------
-    if rc.stream and spec is None and not team.pii_redact_output:
-        return await _stream(st, rc, team, body, plan, chaos, vault, ckey, include_usage, est_in)
-    resp = await _complete(st, rc, team, body, plan, spec, chaos, vault, ckey, est_in)
+    # Provider call (racing the hedged semantic lookup, if one is still running) ------------------------
+    try:
+        if rc.stream and spec is None and not team.pii_redact_output:
+            resp_stream = await _stream(st, rc, team, body, plan, chaos, vault, ckey, include_usage, est_in, sem_task)
+            if ckey is not None:
+                CACHE.labels(team.name, "miss").inc()
+            return resp_stream
+        resp = await _complete(st, rc, team, body, plan, spec, chaos, vault, ckey, est_in, sem_task)
+    except _SemanticHit as sh:
+        CACHE.labels(team.name, f"hit_{sh.hit.kind}").inc()
+        rc.ctx = None
+        rc.mark("semantic_hit_won_race")
+        return _serve_hit(st, rc, team, sh.hit, vault, include_usage)
+    if ckey is not None:
+        CACHE.labels(team.name, "miss").inc()
     if rc.stream:  # json-schema / output-redaction streams: validated first, then replayed as SSE
         _finalize(st, rc)
         return StreamingResponse(_synth_sse(resp, include_usage), media_type="text/event-stream",
@@ -511,6 +562,7 @@ def _serve_hit(st: AppState, rc: ReqCtx, team: Team, hit: CacheHit, vault: PIIVa
         restore_response(resp, vault)
     if hit.entry_id:
         st.spawn(st.cache.touch(hit.entry_id))
+        st.spawn(st.cache.link_request(rc.request_id, hit.entry_id))
     rc.latency_ms = (time.perf_counter() - rc.t0) * 1000
     rc.overhead_ms = rc.latency_ms - rc.provider_ms
     if rc.stream:
@@ -526,14 +578,15 @@ def _serve_hit(st: AppState, rc: ReqCtx, team: Team, hit: CacheHit, vault: PIIVa
 # Non-streaming completion (+ JSON schema validation with one repair)
 # ---------------------------------------------------------------------------------------------------------
 async def _complete(st: AppState, rc: ReqCtx, team: Team, body: dict[str, Any], plan: Plan, spec: OutputSpec | None,
-                    chaos: Chaos, vault: PIIVault, ckey: CacheKey | None, est_in: int) -> dict[str, Any]:
+                    chaos: Chaos, vault: PIIVault, ckey: CacheKey | None, est_in: int,
+                    sem_task: asyncio.Task | None = None) -> dict[str, Any]:
     ctx = ExecContext(rc.request_id, chaos, time.monotonic() + st.s.request_deadline_s)
     rc.ctx = ctx
 
     def transform(m: ModelSpec, b: dict[str, Any]) -> dict[str, Any]:
         return adapt_body_for_model(b, spec, m.json_schema)
 
-    resp, served = await st.executor.run(plan.candidates, body, ctx, transform)
+    resp, served = await _race(asyncio.ensure_future(st.executor.run(plan.candidates, body, ctx, transform)), sem_task)
     rc.mark("provider")
     _account(rc, served, *_usage_of(resp, est_in))
     rc.model, rc.provider = served.id, served.provider
@@ -581,7 +634,7 @@ async def _complete(st: AppState, rc: ReqCtx, team: Team, body: dict[str, Any], 
     rc.output_preview = redact_text(content_pre or "")[:1000]
 
     if ckey is not None and finish == "stop" and content_pre and not msg.get("tool_calls"):
-        st.spawn(_store_cache(st, ckey, orjson.loads(orjson.dumps(resp)), served.id))
+        st.spawn(_store_cache(st, ckey, orjson.loads(orjson.dumps(resp)), served.id, rc.request_id))
 
     if team.pii_redact_output:
         redact_response(resp)
@@ -630,8 +683,16 @@ async def _aclose(agen: Any) -> None:
         pass
 
 
+async def _next_or_none(agen: Any) -> dict[str, Any] | None:
+    try:
+        return await agen.__anext__()
+    except StopAsyncIteration:
+        return None
+
+
 async def _stream(st: AppState, rc: ReqCtx, team: Team, body: dict[str, Any], plan: Plan, chaos: Chaos,
-                  vault: PIIVault, ckey: CacheKey | None, include_usage: bool, est_in: int) -> Response:
+                  vault: PIIVault, ckey: CacheKey | None, include_usage: bool, est_in: int,
+                  sem_task: asyncio.Task | None = None) -> Response:
     ctx = ExecContext(rc.request_id, chaos, time.monotonic() + st.s.request_deadline_s)
     rc.ctx = ctx
     agen = st.executor.stream(plan.candidates, body, ctx)
@@ -639,9 +700,10 @@ async def _stream(st: AppState, rc: ReqCtx, team: Team, body: dict[str, Any], pl
     # proper HTTP error (429/503/504) instead of a 200 with an error event.
     first: dict[str, Any] | None
     try:
-        first = await agen.__anext__()
-    except StopAsyncIteration:
-        first = None
+        first = await _race(asyncio.ensure_future(_next_or_none(agen)), sem_task)
+    except _SemanticHit:
+        st.spawn(_aclose(agen))
+        raise
     rc.mark("provider_first_chunk")
     served = ctx.served or plan.primary
     rc.model, rc.provider = served.id, served.provider
@@ -738,7 +800,7 @@ async def _stream(st: AppState, rc: ReqCtx, team: Team, body: dict[str, Any], pl
                     "choices": [{"index": 0, "message": {"role": "assistant", "content": content_pre}, "finish_reason": "stop"}],
                     "usage": {"prompt_tokens": rc.tokens_in, "completion_tokens": rc.tokens_out,
                               "total_tokens": rc.tokens_in + rc.tokens_out}}
-            st.spawn(_store_cache(st, ckey, resp, ctx.served.id))
+            st.spawn(_store_cache(st, ckey, resp, ctx.served.id, rc.request_id))
         _maybe_shadow(st, rc, plan, body, content_pre)
         _finalize(st, rc)
 

@@ -1,5 +1,5 @@
-"""Distributed circuit breaker and budget/RPM limiter against a real Redis (Lua scripts)."""
-import time
+﻿"""Distributed circuit breaker and budget/RPM limiter against a real Redis (Lua scripts)."""
+import asyncio
 import uuid
 
 import pytest
@@ -37,14 +37,14 @@ async def test_half_open_probes_close_or_reopen_with_backoff(breaker):
     for _ in range(5):
         await breaker.record("p", False)
     assert await breaker.acquire("p") == "deny"
-    time.sleep(0.35)
+    await asyncio.sleep(0.35)
     assert await breaker.acquire("p") == "probe"
     assert await breaker.acquire("p") == "probe"
     assert await breaker.acquire("p") == "deny"  # only 2 probes in flight
     assert await breaker.record("p", False) == "open"  # a probe failed -> reopen
     await breaker.refresh()
     assert breaker.local["p"].cooldown == pytest.approx(0.6)  # cooldown doubled
-    time.sleep(0.65)
+    await asyncio.sleep(0.65)
     assert await breaker.acquire("p") == "probe"
     assert await breaker.record("p", True) == "half_open"
     assert await breaker.acquire("p") == "probe"

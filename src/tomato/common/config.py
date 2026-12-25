@@ -14,9 +14,10 @@ class Settings(BaseSettings):
     env: str = "dev"
     log_level: str = "INFO"
 
-    database_url: str = "postgresql://tomato:tomato@localhost:5432/tomato"
-    redis_url: str = "redis://localhost:6379/0"
-    clickhouse_url: str = "http://localhost:8123"
+    database_url: str = "postgresql://tomato:tomato@127.0.0.1:5432/tomato"
+    redis_url: str = "redis://127.0.0.1:6379/0"
+    redis_warm_connections: int = 48
+    clickhouse_url: str = "http://127.0.0.1:8123"
     clickhouse_user: str = "tomato"
     clickhouse_password: str = "tomato"
     clickhouse_db: str = "tomato"
@@ -27,7 +28,7 @@ class Settings(BaseSettings):
     # Providers
     groq_api_key: str = ""
     gemini_api_key: str = ""
-    ollama_base_url: str = "http://localhost:11434"
+    ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_enabled: bool = True
     mock_provider_enabled: bool = False
     mock_ttft_ms: int = 200
@@ -44,8 +45,8 @@ class Settings(BaseSettings):
     agent_db_path: str = ""
     admin_ui_url: str = ""
     seed_demo: bool = True
-    gateway_url: str = "http://localhost:8000"
-    control_plane_url: str = "http://localhost:8001"
+    gateway_url: str = "http://127.0.0.1:8000"
+    control_plane_url: str = "http://127.0.0.1:8001"
 
     # Resilience
     request_deadline_s: float = 90.0
@@ -73,11 +74,15 @@ class Settings(BaseSettings):
     # Semantic-cache safety guard: max Jaccard distance between content-word sets of the cached and new query.
     cache_max_token_diff: float = 0.34
     cache_candidates: int = 5
+    # How long a cache miss waits for the semantic tier before the provider call starts in parallel (hedging).
+    cache_semantic_hedge_ms: int = 10
 
     # Embeddings: "fastembed" (multilingual MiniLM, in-process ONNX) or "hash" (deterministic, for CI)
     embedding_backend: str = "fastembed"
     embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     embedding_dim: int = 384
+    embedding_threads: int = 2  # ONNX intra-op threads per process (x gateway workers must not exceed cores)
+    embedding_backlog_limit: int = 64
     fastembed_cache_dir: str = str(ROOT / ".fastembed_cache")
 
     # Blocked topics

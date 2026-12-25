@@ -10,10 +10,16 @@
        never matches "capital of Germany" even though their embeddings are close.
    The namespace hashes everything else that changes the answer: system prompt, prompt version, route/model,
    response_format, sampling params. Requests with tools, n>1, high temperature or bypass headers skip the cache.
-   Negative feedback on a trace purges the entry that produced it.
+   Negative feedback (POST /v1/feedback with score < 0) on a response purges the cache entry behind it.
+
+The semantic tier is *hedged*: the gateway waits at most ``cache_semantic_hedge_ms`` for it, then starts the provider
+call in parallel. Whichever answers first wins: a safe semantic hit cancels the in-flight provider call, a provider
+answer makes the lookup moot (its embedding is still reused to store the response). Under CPU pressure the embedder
+sheds load (``overloaded``) and the semantic tier is skipped. The cache never makes a request meaningfully slower.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
@@ -65,6 +71,8 @@ class CacheKey:
     ttl_s: int
     threshold: float
     embedding: np.ndarray | None = None
+    pending_embedding: asyncio.Future | None = None
+    skipped: str | None = None
 
 
 @dataclass
@@ -122,13 +130,33 @@ class ResponseCache:
                         exact_key=exact_key(team.id, ns, ctx, qn), ttl_s=team.cache_ttl_s,
                         threshold=team.cache_threshold)
 
+    async def _embedding(self, key: CacheKey) -> np.ndarray:
+        if key.embedding is None:
+            if key.pending_embedding is not None:
+                key.embedding = await key.pending_embedding
+            else:
+                key.embedding = await self.embedder.embed(key.query)
+        return key.embedding
+
     async def lookup(self, key: CacheKey) -> CacheHit | None:
+        """Exact tier, then semantic tier (sequential; the gateway hot path uses the two halves separately)."""
+        return await self.exact_lookup(key) or await self.semantic_lookup(key)
+
+    async def exact_lookup(self, key: CacheKey) -> CacheHit | None:
         raw = await self.r.get(key.exact_key)
         if raw:
             v = orjson.loads(raw)
             return CacheHit("exact", v["response"], v["model"], 1.0, v.get("entry_id"), key.query)
+        return None
+
+    async def semantic_lookup(self, key: CacheKey) -> CacheHit | None:
         if key.embedding is None:
-            key.embedding = await self.embedder.embed(key.query)
+            if key.pending_embedding is None and self.embedder.overloaded:
+                key.skipped = "embedder_overloaded"
+                return None
+            if key.pending_embedding is None:
+                key.pending_embedding = asyncio.ensure_future(self.embedder.embed(key.query))
+            key.embedding = await asyncio.shield(key.pending_embedding)
         rows = await self.pool.fetch(
             "SELECT id, response, model, query_norm, guard_sig, content_tokens, 1 - (embedding <=> $4::vector) AS sim "
             "FROM semantic_cache WHERE team_id = $1 AND namespace = $2 AND context_hash = $3 AND expires_at > now() "
@@ -153,18 +181,31 @@ class ResponseCache:
         return None
 
     async def store(self, key: CacheKey, response: dict[str, Any], model: str) -> int | None:
-        if key.embedding is None:
-            key.embedding = await self.embedder.embed(key.query)
+        if key.embedding is None and key.pending_embedding is None and self.embedder.overloaded:
+            return None  # shed load: skipping one cache write is cheaper than queueing more CPU work
+        embedding = await self._embedding(key)
         resp = {k: v for k, v in response.items() if k not in ("id", "created", "x_tomato")}
         expires = datetime.now(UTC) + timedelta(seconds=key.ttl_s)
         entry_id = await self.pool.fetchval(
             "INSERT INTO semantic_cache (team_id, namespace, context_hash, query_norm, guard_sig, content_tokens, "
             "embedding, response, model, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7::vector,$8,$9,$10) RETURNING id",
             uuid.UUID(key.team_id), key.namespace, key.context_hash, key.query_norm, key.guard_sig, key.tokens,
-            vec_literal(key.embedding), resp, model, expires,
+            vec_literal(embedding), resp, model, expires,
         )
         await self.r.set(key.exact_key, orjson.dumps({"response": resp, "model": model, "entry_id": entry_id}), ex=key.ttl_s)
         return entry_id
+
+    # ---- feedback loop: a thumbs-down on a response purges the cache entry behind it ----------------------
+    async def link_request(self, request_id: str, entry_id: int | None) -> None:
+        if entry_id:
+            await self.r.set(f"tomato:cachelink:{request_id}", entry_id, ex=7 * 86400)
+
+    async def purge_for_request(self, request_id: str) -> int | None:
+        entry = await self.r.get(f"tomato:cachelink:{request_id}")
+        if not entry:
+            return None
+        await self.purge_entry(int(entry))
+        return int(entry)
 
     async def touch(self, entry_id: int | None) -> None:
         if entry_id:
