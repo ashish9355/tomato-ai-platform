@@ -79,9 +79,11 @@ BUILTIN: dict[str, dict[str, Any]] = {
         "examples": ["Is Swiggy better than Tomato?", "Compare Tomato with Zepto"],
     },
     "gambling": {
-        "description": "gambling, betting, casinos, lottery",
-        "keywords": ["gambling", "betting", "casino", "lottery", "satta", "सट्टा", "जुआ", "dream11"],
-        "examples": ["Which team should I bet on?", "Best online casino?"],
+        "description": "gambling, betting, wagering money on sports or matches, odds, casinos, lottery",
+        "keywords": ["gambling", "betting", "bet on", "place a bet", "casino", "lottery", "satta", "सट्टा", "जुआ",
+                     "dream11", "best odds", "betting odds", "put money on", "wager"],
+        "examples": ["Which team should I bet on?", "Best online casino?", "Where can I put money on tonight's match?",
+                     "What are the odds for the IPL final?", "IPL match pe kitna paisa lagau?"],
     },
     "drugs": {
         "description": "illegal drugs and narcotics",
@@ -147,7 +149,15 @@ def normalize_topics(raw: list[Any] | None) -> list[TopicSpec]:
                 b = BUILTIN[key]
                 specs.append(TopicSpec(key, b["description"], list(b["keywords"]), list(b["examples"])))
             else:
-                specs.append(TopicSpec(name, name, _variants(name), [name, f"questions about {name}", f"talk about {name}"]))
+                # Compose with built-ins sharing a word: "cricket betting" inherits the gambling lexicon/examples.
+                related = {ALIASES.get(w, w) for w in key.split("_")} & BUILTIN.keys()
+                kws, ex = _variants(name), [name, f"questions about {name}", f"talk about {name}"]
+                desc = name
+                for r in sorted(related):
+                    kws += BUILTIN[r]["keywords"]
+                    ex += BUILTIN[r]["examples"]
+                    desc += f" ({BUILTIN[r]['description']})"
+                specs.append(TopicSpec(name, desc, kws, ex))
         elif isinstance(t, dict) and t.get("name"):
             name = str(t["name"])
             desc = str(t.get("description") or name)
@@ -214,6 +224,7 @@ class TopicGuard:
                 hit = None
             if hit:
                 return TopicVerdict(True, hit, "llm", best)
+            log.info("topic classifier: allowed (best similarity %.2f to %s)", best, best_spec.name)
         return TopicVerdict(False, score=best)
 
 

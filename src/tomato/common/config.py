@@ -90,7 +90,7 @@ class Settings(BaseSettings):
     topic_similarity_threshold: float = 0.55
     topic_llm_band_low: float = 0.30
     topic_llm_check: bool = True
-    topic_llm_model: str = "groq/gpt-oss-20b"
+    topic_llm_model: str = "groq/qwen3.8-27b"  # fast and non-reasoning: answers in a few tokens
     topic_llm_timeout_s: float = 4.0
 
     # Trace pipeline

@@ -162,7 +162,7 @@ class AppState:
             return None
         chaos = current_chaos.get() or parse_chaos(None, self.known_providers())
         ctx = ExecContext("topic", chaos, time.monotonic() + self.s.topic_llm_timeout_s)
-        body = {"messages": classifier_messages(text, specs), "temperature": 0, "max_tokens": 8}
+        body = {"messages": classifier_messages(text, specs), "temperature": 0, "max_tokens": 32}
         try:
             resp, _ = await self.executor.run(cands[:2], body, ctx)
         finally:

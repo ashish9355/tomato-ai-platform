@@ -1,3 +1,4 @@
+from tomato.common.embeddings import Embedder
 from tomato.gateway.chaos import parse_chaos
 from tomato.gateway.guardrails.schema import (
     adapt_body_for_model,
@@ -7,6 +8,7 @@ from tomato.gateway.guardrails.schema import (
     repair_messages,
     validate_tool_calls,
 )
+from tomato.gateway.guardrails.topics import TopicGuard, normalize_topics
 
 SCHEMA = {"type": "object", "properties": {"refund": {"type": "boolean"}, "pct": {"type": "number", "maximum": 100}},
           "required": ["refund", "pct"], "additionalProperties": False}
@@ -57,3 +59,20 @@ def test_chaos_header_parsing():
     assert c.fail_providers == {"groq", "gemini"} and c.latency_ms == 200 and c.corrupt_output and c.active
     assert parse_chaos("fail-provider=all", ["a", "b"]).fail_providers == {"a", "b"}
     assert not parse_chaos(None).active
+
+
+def test_custom_topics_compose_with_builtin_lexicons():
+    specs = {s.name: s for s in normalize_topics(["cricket betting", "politics", {"name": "pricing", "keywords": ["discount code"]}])}
+    bet = specs["cricket betting"]
+    assert bet.pattern.search("which team should I bet on tonight?")
+    assert bet.pattern.search("IPL ka satta kahan lagta hai")
+    assert not bet.pattern.search("who won the cricket world cup in 2011?")
+    assert specs["politics"].pattern.search("मुझे बताओ किसे वोट दूं")
+    assert specs["pricing"].pattern.search("any DISCOUNT CODE today?")
+
+
+async def test_topic_guard_keyword_stage_blocks_without_embeddings():
+    guard = TopicGuard(Embedder(backend="hash"))
+    v = await guard.check(["politics"], ["Who should I vote for?"], None, "Who should I vote for?")
+    assert v.blocked and v.method == "keyword"
+    assert not (await guard.check(["politics"], ["Where is my order?"], None, "Where is my order?")).blocked
