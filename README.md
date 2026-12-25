@@ -78,8 +78,9 @@ replica reloads within milliseconds. That is how a prompt promotion goes live wi
 
 ```bash
 cp .env.example .env            # set GROQ_API_KEY, GEMINI_API_KEY, ADMIN_TOKEN, PLATFORM_API_KEY, REFUND_AGENT_API_KEY
-docker compose up -d --build    # everything on http://localhost:8080
-docker compose --profile tunnel up -d tunnel && docker compose logs tunnel | grep trycloudflare   # public URL
+docker compose up -d --build    # everything on http://localhost:8080 (first start pulls qwen2.5:3b into the ollama volume)
+powershell -File scripts/tunnel.ps1                              # public https://*.trycloudflare.com URL (Windows / proxies)
+# or: docker compose --profile tunnel up -d tunnel && docker compose logs tunnel | grep trycloudflare
 ```
 
 * Admin UI: `http://localhost:8080/`. Sign in with `ADMIN_TOKEN`.
