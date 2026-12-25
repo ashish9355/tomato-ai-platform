@@ -6,7 +6,7 @@ os.environ.setdefault("MOCK_PROVIDER_ENABLED", "true")
 os.environ.setdefault("OLLAMA_ENABLED", "false")
 os.environ.setdefault("GROQ_API_KEY", "")
 os.environ.setdefault("GEMINI_API_KEY", "")
-os.environ.setdefault("TEST_REDIS_URL", "redis://localhost:6379/15")
+os.environ.setdefault("TEST_REDIS_URL", "redis://127.0.0.1:6379/15")
 
 import pytest  # noqa: E402
 import redis.asyncio as aioredis  # noqa: E402
