@@ -131,13 +131,13 @@ async def trace(request_id: str, request: Request) -> dict[str, Any]:
     rows = await st(request).ch.query(
         f"SELECT {LIST_COLS}, requested_model, primary_model, error_message, attempts, pii_counts, blocked_reason, "
         "schema_status, schema_errors, tool_errors, input_preview, output_preview, tool_calls, finish_reason, "
-        "usage_estimated, chaos, cache_reason, cached_tokens, provider_ms "
+        "usage_estimated, chaos, cache_reason, cached_tokens, provider_ms, spans "
         "FROM traces WHERE request_id = {rid:String} ORDER BY ts DESC LIMIT 1", {"rid": request_id})
     if not rows:
         raise not_found("Trace (it may still be in the async pipeline; retry in a second)")
     r = rows[0]
     r["ts"] = r.pop("ts_iso", None)
-    for k in ("attempts", "pii_counts", "schema_errors", "tool_errors", "tool_calls"):
+    for k in ("attempts", "pii_counts", "schema_errors", "tool_errors", "tool_calls", "spans"):
         try:
             r[k] = orjson.loads(r.get(k) or "null")
         except orjson.JSONDecodeError:

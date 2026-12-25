@@ -1,0 +1,15 @@
+# Admin UI (React) built and served by Caddy, which also reverse-proxies every service on one port (:8080).
+FROM node:20-alpine AS build
+WORKDIR /ui
+COPY deploy/certs/ /tmp/extra-certs/
+RUN cat /tmp/extra-certs/*.crt > /tmp/extra-ca.pem 2>/dev/null || true
+ENV NODE_EXTRA_CA_CERTS=/tmp/extra-ca.pem
+COPY admin-ui/package.json admin-ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY admin-ui/ ./
+RUN npm run build
+
+FROM caddy:2.8-alpine
+COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /ui/dist /srv
+EXPOSE 8080

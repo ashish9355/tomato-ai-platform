@@ -340,6 +340,12 @@ export default function EvalDetail() {
                           <td />
                           <td colSpan={11} className="whitespace-normal">
                             <div className="grid grid-cols-1 gap-3 py-2 lg:grid-cols-2">
+                              {r.variables && Object.keys(r.variables).length > 0 && (
+                                <div className="lg:col-span-2">
+                                  <div className="label">Variables</div>
+                                  <pre className="code max-h-40 overflow-auto">{pretty(r.variables)}</pre>
+                                </div>
+                              )}
                               <div>
                                 <div className="label">Output</div>
                                 <pre className="code max-h-72 overflow-auto">{pretty(r.output) || '(empty)'}</pre>

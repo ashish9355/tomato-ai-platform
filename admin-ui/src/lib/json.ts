@@ -72,3 +72,11 @@ export function extractPlaceholders(messages: PromptMessage[]): string[] {
   }
   return [...found]
 }
+
+/** Variables may be declared as plain strings or {name, description?, default?} objects. */
+export function normalizeVariables(vars: unknown): PromptVariable[] {
+  if (!Array.isArray(vars)) return []
+  return vars
+    .map((v) => (typeof v === 'string' ? { name: v } : v && typeof v === 'object' ? (v as PromptVariable) : null))
+    .filter((v): v is PromptVariable => !!v && typeof v.name === 'string')
+}

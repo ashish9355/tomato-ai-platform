@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, DatabaseZap, KeyRound, Pencil, Plus, Power, RotateCcw, Save, ScrollText, Trash } from 'lucide-react'
 import { BUDGET_PERIODS, api } from '../api'
-import type { ApiKey, BudgetPeriod, CreateKeyResponse, Team, TeamMutable } from '../api'
+import type { ApiKey, BlockedTopic, BudgetPeriod, CreateKeyResponse, Team, TeamMutable } from '../api'
 import { useModels, useRoutePolicies } from '../lib/queries'
 import { parseOptNum } from '../lib/format'
 import { confirmDialog, toast } from '../lib/stores'
@@ -44,7 +44,10 @@ interface TeamForm {
 }
 
 const numStr = (v: number | null | undefined) => (v == null ? '' : String(v))
-const clampThreshold = (v: number | null | undefined) => Math.min(0.99, Math.max(0.8, v ?? 0.92))
+
+function topicName(t: BlockedTopic): string {
+  return typeof t === 'string' ? t : t?.name ?? JSON.stringify(t)
+}
 
 function toForm(t: Team): TeamForm {
   return {
@@ -52,35 +55,39 @@ function toForm(t: Team): TeamForm {
     budget_inr: numStr(t.budget_inr),
     token_budget: numStr(t.token_budget),
     budget_period: t.budget_period ?? 'monthly',
-    default_route: t.default_route ?? '',
+    default_route: t.default_route ?? 'default',
     allowed_models: [...(t.allowed_models ?? [])],
     cache_enabled: !!t.cache_enabled,
-    cache_threshold: clampThreshold(t.cache_threshold),
+    cache_threshold: t.cache_threshold ?? 0.92,
     cache_ttl_s: numStr(t.cache_ttl_s),
     cache_max_temperature: numStr(t.cache_max_temperature),
     pii_restore: !!t.pii_restore,
     pii_redact_output: !!t.pii_redact_output,
-    blocked_topics: [...(t.blocked_topics ?? [])],
+    blocked_topics: (t.blocked_topics ?? []).map(topicName),
   }
 }
 
-function toPatch(f: TeamForm): TeamMutable {
+function toPatch(f: TeamForm, original: Team): TeamMutable {
+  // Structured topics ({name, keywords, ...}) are edited by name; keep their full spec when the name is retained.
+  const specs = new Map((original.blocked_topics ?? []).map((t) => [topicName(t), t] as const))
   const patch: TeamMutable = {
     name: f.name.trim(),
     budget_inr: parseOptNum(f.budget_inr),
     token_budget: parseOptNum(f.token_budget),
     budget_period: f.budget_period,
-    default_route: f.default_route || null,
-    allowed_models: f.allowed_models,
+    // The gateway treats [] as "no models allowed"; null means every enabled model.
+    allowed_models: f.allowed_models.length ? f.allowed_models : null,
     cache_enabled: f.cache_enabled,
     cache_threshold: Math.round(f.cache_threshold * 100) / 100,
-    cache_max_temperature: parseOptNum(f.cache_max_temperature),
     pii_restore: f.pii_restore,
     pii_redact_output: f.pii_redact_output,
-    blocked_topics: f.blocked_topics,
+    blocked_topics: f.blocked_topics.map((n) => specs.get(n) ?? n),
   }
+  if (f.default_route.trim()) patch.default_route = f.default_route.trim()
   const ttl = parseOptNum(f.cache_ttl_s)
   if (ttl != null) patch.cache_ttl_s = ttl
+  const maxTemp = parseOptNum(f.cache_max_temperature)
+  if (maxTemp != null) patch.cache_max_temperature = maxTemp
   return patch
 }
 
@@ -281,7 +288,7 @@ export default function TeamDetail() {
               <button
                 className="btn btn-primary"
                 disabled={!dirty || save.isPending || !form.name.trim()}
-                onClick={() => save.mutate(toPatch(form))}
+                onClick={() => save.mutate(toPatch(form, team))}
               >
                 {save.isPending ? <Spinner /> : <Save className="h-4 w-4" />} Save changes
               </button>
@@ -328,16 +335,15 @@ export default function TeamDetail() {
                       ))}
                     </select>
                   </Field>
-                  <Field label="Default route">
+                  <Field label="Default route" hint="Used when clients send model: &quot;auto&quot;">
                     <select className="input" value={form.default_route} onChange={(e) => set('default_route', e.target.value)}>
-                      <option value="">— none —</option>
                       {routeOptions.map((r) => (
                         <option key={r.id} value={r.name}>
                           {r.name} ({r.team_id ? 'team' : 'global'} · {r.strategy})
                         </option>
                       ))}
                       {form.default_route && !routeOptions.some((r) => r.name === form.default_route) && (
-                        <option value={form.default_route}>{form.default_route} (unknown)</option>
+                        <option value={form.default_route}>{form.default_route} (no matching policy)</option>
                       )}
                     </select>
                   </Field>
@@ -356,8 +362,8 @@ export default function TeamDetail() {
                   <Field label={`Similarity threshold: ${form.cache_threshold.toFixed(2)}`} hint="Higher = stricter matching (0.80–0.99)">
                     <input
                       type="range"
-                      min={0.8}
-                      max={0.99}
+                      min={Math.min(0.8, form.cache_threshold)}
+                      max={Math.max(0.99, form.cache_threshold)}
                       step={0.01}
                       value={form.cache_threshold}
                       disabled={!form.cache_enabled}

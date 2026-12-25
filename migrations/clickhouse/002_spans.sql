@@ -1,0 +1,1 @@
+ALTER TABLE traces ADD COLUMN IF NOT EXISTS spans String DEFAULT '{}';

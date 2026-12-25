@@ -227,19 +227,28 @@ export interface TeamUsage {
   token_budget: number | null
 }
 
+export interface BlockedTopicSpec {
+  name: string
+  description?: string
+  keywords?: string[]
+  examples?: string[]
+}
+
+export type BlockedTopic = string | BlockedTopicSpec
+
 export interface Team {
   id: string
   name: string
   budget_inr: number | null
   token_budget: number | null
   budget_period: BudgetPeriod
-  blocked_topics: string[] | null
-  default_route: string | null
+  blocked_topics: BlockedTopic[] | null
+  default_route: string
   allowed_models: string[] | null
   cache_enabled: boolean
   cache_threshold: number
   cache_ttl_s: number
-  cache_max_temperature: number | null
+  cache_max_temperature: number
   pii_restore: boolean
   pii_redact_output: boolean
   is_eval: boolean
@@ -271,13 +280,14 @@ export interface TeamMutable {
   budget_inr?: number | null
   token_budget?: number | null
   budget_period?: BudgetPeriod
-  blocked_topics?: string[]
-  default_route?: string | null
-  allowed_models?: string[]
+  blocked_topics?: BlockedTopic[]
+  /** Cannot be null (server default is "default"). */
+  default_route?: string
+  allowed_models?: string[] | null
   cache_enabled?: boolean
   cache_threshold?: number
   cache_ttl_s?: number
-  cache_max_temperature?: number | null
+  cache_max_temperature?: number
   pii_restore?: boolean
   pii_redact_output?: boolean
 }
@@ -372,12 +382,14 @@ export interface Breaker {
   opens: number
   cooldown_s: number | null
   half_open_in_s: number | null
-  opened_at: string | null
-  changed_at: string | null
+  /** ISO string or epoch seconds (the gateway reports epoch seconds). */
+  opened_at: string | number | null
+  changed_at: string | number | null
 }
 
 export interface ProvidersStatus {
   breakers: Record<string, Breaker>
+  /** EWMA latency keyed by "<model>|total" and "<model>|ttft" (streaming time-to-first-token). */
   latency_ms: Record<string, number>
 }
 
@@ -469,6 +481,7 @@ export interface RenderBody {
 }
 
 export interface RenderResponse {
+  version?: number
   messages: PromptMessage[]
   params: PromptParams
 }
@@ -563,6 +576,7 @@ export interface EvalResult {
   model: string
   output: unknown
   expected: unknown
+  variables?: Record<string, unknown> | null
   score: number | null
   passed: boolean
   latency_ms: number | null
@@ -650,6 +664,9 @@ export interface TraceDetail extends TraceSummary {
   finish_reason: string | null
   usage_estimated: boolean | null
   chaos: string | null
+  cache_reason?: string | null
+  cached_tokens?: number | null
+  provider_ms?: number | null
 }
 
 export interface TraceFilters {

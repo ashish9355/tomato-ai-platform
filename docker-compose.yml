@@ -136,12 +136,11 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-tomato-admin}
-      GF_INSTALL_PLUGINS: grafana-clickhouse-datasource
     volumes:
       - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports: ["127.0.0.1:3000:3000"]
-    depends_on: [prometheus, clickhouse]
+    depends_on: [prometheus]
     restart: unless-stopped
 
   tunnel:

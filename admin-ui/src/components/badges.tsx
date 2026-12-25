@@ -21,17 +21,17 @@ export function StatusBadge({ status, httpStatus }: { status: string | null | un
 
 export function CacheBadge({ cache, similarity }: { cache: string | null | undefined; similarity?: number | null }) {
   if (!cache) return <span className="text-slate-300">—</span>
-  const c = cache.toLowerCase()
+  // The trace store uses hit_exact / hit_semantic; display the canonical hyphenated form.
+  const c = cache.toLowerCase().replace(/_/g, '-')
   let tone: Tone = 'gray'
-  if (c === 'hit-exact' || c === 'exact') tone = 'green'
+  if (c === 'hit-exact') tone = 'green'
   else if (c.startsWith('hit')) tone = 'sky'
-  else if (c === 'miss') tone = 'gray'
   else if (c === 'bypass') tone = 'violet'
   const title = similarity != null ? `similarity ${similarity.toFixed(3)}` : undefined
   return (
     <Badge tone={tone} title={title}>
-      {cache}
-      {c === 'hit-semantic' && similarity != null && <span className="opacity-70">{similarity.toFixed(2)}</span>}
+      {c}
+      {c === 'hit-semantic' && similarity != null && similarity > 0 && <span className="opacity-70">{similarity.toFixed(2)}</span>}
     </Badge>
   )
 }

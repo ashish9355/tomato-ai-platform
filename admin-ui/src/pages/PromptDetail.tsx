@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, Eye, GitCompare, ListClock, Play, Plus, Rocket }
 import { api } from '../api'
 import type { NewVersionBody, PromptDetail as PromptDetailT, PromptVersion, RenderBody, RenderResponse } from '../api'
 import { diffLines, diffStats, sideBySide } from '../lib/diff'
-import { parseJson, parsePromptJson } from '../lib/json'
+import { extractPlaceholders, normalizeVariables, parseJson, parsePromptJson } from '../lib/json'
 import { pretty } from '../lib/format'
 import { confirmDialog, toast } from '../lib/stores'
 import { LabelBadges } from '../components/badges'
@@ -447,7 +447,9 @@ function DiffView({
 
 function defaultVars(v: PromptVersion | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  for (const x of v?.variables ?? []) out[x.name] = x.default ?? ''
+  const vars = normalizeVariables(v?.variables)
+  for (const x of vars) out[x.name] = x.default ?? ''
+  if (!vars.length) for (const name of extractPlaceholders(v?.template ?? [])) out[name] = ''
   return out
 }
 
@@ -532,7 +534,7 @@ function RenderPreview({
           </button>
         </div>
       </Card>
-      <Card title="Rendered messages">
+      <Card title={result?.version != null ? `Rendered messages (v${result.version})` : 'Rendered messages'}>
         {m.isError ? (
           <ErrorAlert error={m.error} />
         ) : !result ? (

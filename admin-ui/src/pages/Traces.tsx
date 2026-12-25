@@ -107,6 +107,8 @@ export default function Traces() {
             <option value="ok" />
             <option value="error" />
             <option value="blocked" />
+            <option value="rate_limited" />
+            <option value="budget_exceeded" />
           </datalist>
           <input
             className="input"

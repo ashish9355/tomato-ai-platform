@@ -178,7 +178,7 @@ function NewTeamModal({ open, onClose }: { open: boolean; onClose: () => void })
       budget_period: period,
       rpm: parseOptNum(rpm),
       blocked_topics: topics,
-      default_route: defaultRoute || null,
+      default_route: defaultRoute || undefined,
     }
     m.mutate(body)
   }
@@ -260,9 +260,9 @@ function NewTeamModal({ open, onClose }: { open: boolean; onClose: () => void })
         <Field label="Rate limit (RPM)" hint="Applied to the initial API key">
           <input className="input" type="number" min={1} value={rpm} onChange={(e) => setRpm(e.target.value)} />
         </Field>
-        <Field label="Default route" className="sm:col-span-2" hint="Routing policy used when the request's model is a route alias">
+        <Field label="Default route" className="sm:col-span-2" hint="Policy used when clients send model: &quot;auto&quot;">
           <select className="input" value={defaultRoute} onChange={(e) => setDefaultRoute(e.target.value)}>
-            <option value="">— none —</option>
+            <option value="">Server default (&quot;default&quot;)</option>
             {globalRoutes.map((r) => (
               <option key={r.id} value={r.name}>
                 {r.name} ({r.strategy})

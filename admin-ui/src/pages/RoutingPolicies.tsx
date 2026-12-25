@@ -291,8 +291,8 @@ function RouteModal({ open, route, onClose }: { open: boolean; route: RoutePolic
           <Field label="Name (route alias)" hint="Clients call it with model: &quot;<name>&quot;">
             <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="default" autoFocus />
           </Field>
-          <Field label="Scope">
-            <select className="input" value={teamId} onChange={(e) => setTeamId(e.target.value)}>
+          <Field label="Scope" hint={route ? 'Scope cannot be changed after creation' : undefined}>
+            <select className="input" value={teamId} onChange={(e) => setTeamId(e.target.value)} disabled={!!route}>
               <option value="">Global (all teams)</option>
               {(teams.data ?? []).map((t) => (
                 <option key={t.id} value={t.id}>

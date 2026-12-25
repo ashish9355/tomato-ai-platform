@@ -1,0 +1,54 @@
+{
+	auto_https off
+	admin off
+}
+
+:8080 {
+	encode zstd gzip
+
+	# Data plane (gateway). /api/eval/* are the grader test hooks and must win over /api/*.
+	@gateway path /v1/* /api/eval/* /healthz /readyz /metrics
+	handle @gateway {
+		reverse_proxy gateway:8000 {
+			flush_interval -1
+			transport http {
+				read_timeout 180s
+			}
+		}
+	}
+
+	# Control plane API (admin UI backend)
+	handle /api/* {
+		reverse_proxy control-plane:8001
+	}
+
+	# Reference refund agent
+	redir /agent /agent/ 308
+	handle_path /agent/* {
+		reverse_proxy refund-agent:8002 {
+			flush_interval -1
+			transport http {
+				read_timeout 300s
+			}
+		}
+	}
+
+	# MCP server (streamable HTTP, Bearer ADMIN_TOKEN)
+	handle /mcp* {
+		reverse_proxy mcp-server:8003 {
+			flush_interval -1
+		}
+	}
+
+	# Grafana serves from the /grafana sub path itself
+	handle /grafana* {
+		reverse_proxy grafana:3000
+	}
+
+	# Admin UI (SPA)
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

@@ -27,4 +27,4 @@ foreach ($p in $procs) {
   "{0,-14} pid {1}" -f $p.n, $proc.Id
 }
 $ids | Set-Content "$root\.logs\pids"
-"Logs in .logs\  - stop with: Get-Content .logs\pids | ForEach-Object { Stop-Process -Id `$_ }"
+"Logs in .logs\  - stop with: powershell -File scripts\dev-stop.ps1"

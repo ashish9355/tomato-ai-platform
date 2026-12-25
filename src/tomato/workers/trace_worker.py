@@ -81,7 +81,7 @@ def trace_row(ev: dict[str, Any]) -> dict[str, Any]:
         "output_preview": redact_text(_s(ev.get("output_preview"), 1000)),
         "tool_calls": _j(ev.get("tool_calls")), "finish_reason": _s(ev.get("finish_reason")),
         "is_shadow": int(bool(ev.get("is_shadow"))), "usage_estimated": int(bool(ev.get("usage_estimated"))),
-        "chaos": _s(ev.get("chaos"), 200),
+        "chaos": _s(ev.get("chaos"), 200), "spans": _j(ev.get("spans") or {}),
     }
 
 

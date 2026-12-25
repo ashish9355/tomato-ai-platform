@@ -125,6 +125,14 @@ class ReqCtx:
     usage_estimated: bool = False
     chaos: str | None = None
     finalized: bool = False
+    spans: dict[str, float] = field(default_factory=dict)
+    _mark: float = 0.0
+
+    def mark(self, name: str) -> None:
+        """Record the wall time since the previous mark under ``name`` (per-stage timing for the trace)."""
+        now = time.perf_counter()
+        self.spans[name] = round((now - (self._mark or self.t0)) * 1000, 2)
+        self._mark = now
 
     @property
     def provider_ms(self) -> float:
@@ -184,7 +192,7 @@ class ReqCtx:
             "tool_errors": self.tool_errors[:8], "session_id": self.session_id, "tags": self.tags,
             "input_preview": self.input_preview, "output_preview": self.output_preview,
             "tool_calls": self.tool_calls, "finish_reason": self.finish_reason, "is_shadow": self.is_shadow,
-            "usage_estimated": self.usage_estimated, "chaos": self.chaos,
+            "usage_estimated": self.usage_estimated, "chaos": self.chaos, "spans": self.spans,
         }
 
 
@@ -348,6 +356,7 @@ async def _handle(st: AppState, request: Request, rc: ReqCtx) -> Response:
     team = ki.team
 
     raw = await request.body()
+    rc.mark("auth")
     try:
         body = orjson.loads(raw) if raw else None
     except orjson.JSONDecodeError:
@@ -385,6 +394,7 @@ async def _handle(st: AppState, request: Request, rc: ReqCtx) -> Response:
     tools = body.get("tools") or None
     if tools is not None and not isinstance(tools, list):
         raise bad_request("'tools' must be an array.", "tools")
+    rc.mark("parse_prompt")
 
     # PII: redact before anything leaves the process (provider, cache, traces) --------------------------
     vault = PIIVault()
@@ -396,6 +406,7 @@ async def _handle(st: AppState, request: Request, rc: ReqCtx) -> Response:
     utexts = user_texts(body["messages"])
     last_text = utexts[-1].strip() if utexts else None
     rc.input_preview = (last_text or "")[:500]
+    rc.mark("pii")
 
     # Blocked topics ------------------------------------------------------------------------------------
     last_emb = None
@@ -409,6 +420,7 @@ async def _handle(st: AppState, request: Request, rc: ReqCtx) -> Response:
             raise GatewayError(400, f"Request blocked by team policy: topic '{verdict.topic}' is not allowed.",
                                "invalid_request_error", "blocked_topic",
                                extra={"topic": verdict.topic, "detection": verdict.method})
+        rc.mark("topics")
 
     # Output schema -------------------------------------------------------------------------------------
     spec = output_spec(body)
@@ -433,9 +445,11 @@ async def _handle(st: AppState, request: Request, rc: ReqCtx) -> Response:
     plan = st.router.plan(team, model_name, route_name, feats, sticky, no_fallback, rc.is_shadow)
     rc.route, rc.strategy, rc.ab_variant = plan.route, plan.strategy, plan.ab_variant
     rc.primary_model, rc.primary_provider = plan.primary.id, plan.primary.provider
+    rc.mark("plan")
 
     # Rate limit + budget (before the cache: RPM counts every request, budgets are a hard stop) -----------
     rc.res = await st.limiter.check_and_reserve(ki, plan.primary.cost_micro_paise(est_in, max_out), est_in + max_out)
+    rc.mark("limits")
 
     # Semantic cache ------------------------------------------------------------------------------------
     include_usage = bool((body.get("stream_options") or {}).get("include_usage")) if rc.stream else False
@@ -454,6 +468,7 @@ async def _handle(st: AppState, request: Request, rc: ReqCtx) -> Response:
             hit = await st.cache.lookup(ckey)
         except Exception as e:
             log.warning("cache lookup failed, falling through to provider: %s", e)
+        rc.mark("cache")
         if hit is not None:
             CACHE.labels(team.name, f"hit_{hit.kind}").inc()
             return _serve_hit(st, rc, team, hit, vault, include_usage)
@@ -519,6 +534,7 @@ async def _complete(st: AppState, rc: ReqCtx, team: Team, body: dict[str, Any], 
         return adapt_body_for_model(b, spec, m.json_schema)
 
     resp, served = await st.executor.run(plan.candidates, body, ctx, transform)
+    rc.mark("provider")
     _account(rc, served, *_usage_of(resp, est_in))
     rc.model, rc.provider = served.id, served.provider
     msg, finish = _first_message(resp)
@@ -579,6 +595,7 @@ async def _complete(st: AppState, rc: ReqCtx, team: Team, body: dict[str, Any], 
 
     rc.latency_ms = (time.perf_counter() - rc.t0) * 1000
     rc.overhead_ms = rc.latency_ms - rc.provider_ms
+    rc.mark("post")
     _maybe_shadow(st, rc, plan, body, content_pre)
     return resp
 
@@ -625,6 +642,7 @@ async def _stream(st: AppState, rc: ReqCtx, team: Team, body: dict[str, Any], pl
         first = await agen.__anext__()
     except StopAsyncIteration:
         first = None
+    rc.mark("provider_first_chunk")
     served = ctx.served or plan.primary
     rc.model, rc.provider = served.id, served.provider
     rc.fallback = ctx.fallback_used(plan.primary)

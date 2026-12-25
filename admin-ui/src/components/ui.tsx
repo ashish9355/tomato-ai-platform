@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { TriangleExclamationPoint, Check, Copy, Inbox, LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { errorMessage } from '../api'
-import { absTime, relTime } from '../lib/format'
+import { absTime, parseTs, relTime } from '../lib/format'
+import type { TsInput } from '../lib/format'
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ')
@@ -274,11 +275,11 @@ export function useNow(): number {
   return useSyncExternalStore(subscribeNow, () => nowValue)
 }
 
-export function RelTime({ ts, className }: { ts: string | null | undefined; className?: string }) {
+export function RelTime({ ts, className }: { ts: TsInput; className?: string }) {
   const now = useNow()
-  if (!ts) return <span className={cx('text-slate-400', className)}>—</span>
+  if (ts === null || ts === undefined || ts === '') return <span className={cx('text-slate-400', className)}>—</span>
   return (
-    <time title={absTime(ts)} className={cx('cursor-default', className)} dateTime={ts}>
+    <time title={absTime(ts)} className={cx('cursor-default', className)} dateTime={parseTs(ts)?.toISOString()}>
       {relTime(ts, now)}
     </time>
   )

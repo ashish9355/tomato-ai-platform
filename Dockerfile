@@ -11,6 +11,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /usr/local/bin/uv
 WORKDIR /app
 
+# Optional extra root CAs (e.g. a corporate TLS-inspection proxy): drop *.crt files in deploy/certs/.
+COPY deploy/certs/ /tmp/extra-certs/
+RUN for f in /tmp/extra-certs/*.crt; do [ -e "$f" ] && cp "$f" /usr/local/share/ca-certificates/; done; \
+    update-ca-certificates >/dev/null 2>&1 || true
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
+    UV_NATIVE_TLS=1
+
 COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --extra embeddings --no-install-project

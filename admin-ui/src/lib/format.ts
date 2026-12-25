@@ -4,10 +4,17 @@ export function isNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v)
 }
 
-/** Parses backend ISO timestamps; naive timestamps are treated as UTC. */
-export function parseTs(ts: string | null | undefined): Date | null {
-  if (!ts) return null
-  let s = ts.trim()
+export type TsInput = string | number | null | undefined
+
+/** Parses backend timestamps: ISO strings (naive = UTC) or epoch seconds/ms. */
+export function parseTs(ts: TsInput): Date | null {
+  if (ts === null || ts === undefined || ts === '') return null
+  if (typeof ts === 'number' || /^\d+(\.\d+)?$/.test(String(ts).trim())) {
+    const n = Number(ts)
+    if (!Number.isFinite(n) || n <= 0) return null
+    return new Date(n < 1e12 ? n * 1000 : n)
+  }
+  let s = String(ts).trim()
   if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s)) s = s.replace(' ', 'T') + 'Z'
   const d = new Date(s)
   return Number.isNaN(d.getTime()) ? null : d
@@ -52,7 +59,7 @@ export function ms(v: number | null | undefined): string {
   return Math.round(v) + ' ms'
 }
 
-export function absTime(ts: string | null | undefined): string {
+export function absTime(ts: TsInput): string {
   const d = parseTs(ts)
   if (!d) return '—'
   return d.toLocaleString(undefined, {
@@ -65,7 +72,7 @@ export function absTime(ts: string | null | undefined): string {
   })
 }
 
-export function relTime(ts: string | null | undefined, now = Date.now()): string {
+export function relTime(ts: TsInput, now = Date.now()): string {
   const d = parseTs(ts)
   if (!d) return '—'
   const diff = Math.round((now - d.getTime()) / 1000)
@@ -86,7 +93,8 @@ export function bucketLabel(ts: string, windowHours: number): string {
   const d = parseTs(ts)
   if (!d) return ts
   if (windowHours <= 24) return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-  return d.toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+  if (windowHours <= 72) return d.toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
 export function shortId(id: string | null | undefined, len = 8): string {
@@ -94,7 +102,7 @@ export function shortId(id: string | null | undefined, len = 8): string {
   return id.length > len ? id.slice(0, len) : id
 }
 
-export function duration(startTs: string | null | undefined, endTs: string | null | undefined): string {
+export function duration(startTs: TsInput, endTs: TsInput): string {
   const a = parseTs(startTs)
   const b = endTs ? parseTs(endTs) : new Date()
   if (!a || !b) return '—'

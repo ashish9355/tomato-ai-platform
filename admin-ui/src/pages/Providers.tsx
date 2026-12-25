@@ -25,19 +25,19 @@ import {
   useNow,
 } from '../components/ui'
 
-type LatencyByModel = Record<string, { total?: number; stream?: number }>
+type LatencyByModel = Record<string, { total?: number; ttft?: number }>
 
 function parseLatency(map: Record<string, number> | undefined): LatencyByModel {
   const out: LatencyByModel = {}
   for (const [key, value] of Object.entries(map ?? {})) {
     let model = key
-    let kind: 'total' | 'stream' = 'total'
+    let kind: 'total' | 'ttft' = 'total'
     const idx = key.lastIndexOf('|')
     if (idx > 0) {
       const suffix = key.slice(idx + 1)
-      if (suffix === 'stream' || suffix === 'total') {
+      if (suffix === 'total' || suffix === 'ttft' || suffix === 'stream') {
         model = key.slice(0, idx)
-        kind = suffix
+        kind = suffix === 'total' ? 'total' : 'ttft'
       }
     }
     out[model] = { ...(out[model] ?? {}), [kind]: value }
@@ -233,7 +233,7 @@ export default function Providers() {
                   <th className="text-center">JSON schema</th>
                   <th className="text-center">Last resort</th>
                   <th className="text-right">EWMA total</th>
-                  <th className="text-right">EWMA stream</th>
+                  <th className="text-right">EWMA TTFT</th>
                 </tr>
               </thead>
               <tbody>
@@ -290,7 +290,7 @@ function ModelRow({
   breaker,
 }: {
   m: ModelInfo
-  lat: { total?: number; stream?: number } | undefined
+  lat: { total?: number; ttft?: number } | undefined
   breaker: Breaker | undefined
 }) {
   const dot =
@@ -324,7 +324,7 @@ function ModelRow({
         <div className="flex justify-center">{m.last_resort ? <Badge tone="amber">last resort</Badge> : <span className="text-slate-300">—</span>}</div>
       </td>
       <td className="text-right tabular-nums">{lat?.total != null ? ms(lat.total) : <span className="text-slate-300">—</span>}</td>
-      <td className="text-right tabular-nums">{lat?.stream != null ? ms(lat.stream) : <span className="text-slate-300">—</span>}</td>
+      <td className="text-right tabular-nums">{lat?.ttft != null ? ms(lat.ttft) : <span className="text-slate-300">—</span>}</td>
     </tr>
   )
 }
