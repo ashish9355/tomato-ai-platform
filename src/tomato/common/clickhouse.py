@@ -45,7 +45,8 @@ class ClickHouse:
 
     async def query(self, sql: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         """Run a SELECT. Use ClickHouse query parameters, e.g. ``WHERE team_id = {team:String}``."""
-        q: dict[str, Any] = {"database": self.db, "default_format": "JSONEachRow"}
+        q: dict[str, Any] = {"database": self.db, "default_format": "JSONEachRow",
+                             "output_format_json_quote_64bit_integers": 0, "output_format_json_quote_denormals": 0}
         for k, v in (params or {}).items():
             q[f"param_{k}"] = v
         r = await self.client.post("/", params=q, content=sql.encode("utf-8"))

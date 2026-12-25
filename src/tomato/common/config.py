@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     # Admin / internal
     admin_token: str = "change-me-admin-token"
     platform_api_key: str = "tk-platform-internal-change-me"
+    refund_agent_api_key: str = "tk-refund-agent-demo-change-me"
+    seed_demo: bool = True
     gateway_url: str = "http://localhost:8000"
     control_plane_url: str = "http://localhost:8001"
 
@@ -88,6 +90,7 @@ class Settings(BaseSettings):
     trace_stream_maxlen: int = 500_000
     trace_buffer_max: int = 10_000
     shadow_stream: str = "tomato:shadow"
+    shadow_judge: bool = True
     eval_stream: str = "tomato:eval_jobs"
     feedback_stream: str = "tomato:feedback"
 
