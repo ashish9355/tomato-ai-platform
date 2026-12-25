@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -23,6 +24,20 @@ DROP_FIELDS = {
     "gemini": {"parallel_tool_calls", "logprobs", "top_logprobs", "user", "seed", "max_completion_tokens"},
     "ollama": {"parallel_tool_calls", "logprobs", "top_logprobs", "n", "user", "reasoning_effort"},
 }
+
+# Gemini thought signatures seen in responses, keyed by tool_call id (bounded LRU, per process).
+_SIGNATURES: OrderedDict[str, Any] = OrderedDict()
+_SIGNATURES_MAX = 20_000
+SKIP_SIGNATURE = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+
+
+def _remember_signature(tc: dict[str, Any]) -> None:
+    ec = tc.get("extra_content")
+    if ec and tc.get("id"):
+        _SIGNATURES[tc["id"]] = ec
+        _SIGNATURES.move_to_end(tc["id"])
+        while len(_SIGNATURES) > _SIGNATURES_MAX:
+            _SIGNATURES.popitem(last=False)
 
 
 def _retry_after(h: httpx.Headers) -> float | None:
@@ -65,9 +80,27 @@ class OpenAICompatProvider(Provider):
             limits=httpx.Limits(max_connections=400, max_keepalive_connections=100, keepalive_expiry=30),
         )
         self.drop = DROP_FIELDS.get(spec.name, set())
+        self.gemini = "generativelanguage.googleapis.com" in spec.base_url
 
     async def close(self) -> None:
         await self.client.aclose()
+
+    @staticmethod
+    def _gemini_signatures(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Gemini 3 rejects multi-turn tool use unless each prior functionCall carries its ``thought_signature``.
+        OpenAI-SDK clients drop the field, and histories produced by another provider (after a fallback) never had
+        one. Re-attach the signature we saw, or Google's documented skip value for foreign/unknown calls."""
+        out = []
+        for m in messages:
+            if m.get("role") == "assistant" and m.get("tool_calls"):
+                calls = []
+                for tc in m["tool_calls"]:
+                    if not (tc.get("extra_content") or {}).get("google", {}).get("thought_signature"):
+                        tc = {**tc, "extra_content": _SIGNATURES.get(tc.get("id") or "") or SKIP_SIGNATURE}
+                    calls.append(tc)
+                m = {**m, "tool_calls": calls}
+            out.append(m)
+        return out
 
     def build_payload(self, model: ModelSpec, body: dict[str, Any], stream: bool) -> dict[str, Any]:
         p = {k: v for k, v in body.items() if k in COMMON_FIELDS and k not in self.drop and v is not None}
@@ -76,6 +109,8 @@ class OpenAICompatProvider(Provider):
                 p.setdefault(k, v)
         p["model"] = model.upstream
         p["messages"] = [self._clean_message(m) for m in body["messages"]]
+        if self.gemini:
+            p["messages"] = self._gemini_signatures(p["messages"])
         if "max_completion_tokens" in body and "max_completion_tokens" in self.drop and "max_tokens" not in p:
             p["max_tokens"] = body["max_completion_tokens"]
         if stream:
@@ -107,6 +142,7 @@ class OpenAICompatProvider(Provider):
                 tc.setdefault("type", "function")
                 if not tc.get("id"):
                     tc["id"] = f"call_{uuid.uuid4().hex[:24]}"
+                _remember_signature(tc)
                 fn = tc.get("function") or {}
                 if isinstance(fn.get("arguments"), (dict, list)):
                     fn["arguments"] = orjson.dumps(fn["arguments"]).decode()
@@ -214,6 +250,8 @@ class OpenAICompatProvider(Provider):
                 elif key not in tc_ids:
                     tc_ids[key] = f"call_{uuid.uuid4().hex[:24]}"
                     tc["id"] = tc_ids[key]
+                if tc.get("extra_content") and key in tc_ids:
+                    _remember_signature({"id": tc_ids[key], "extra_content": tc["extra_content"]})
                 fn = tc.get("function")
                 if fn is not None:
                     if isinstance(fn.get("arguments"), (dict, list)):

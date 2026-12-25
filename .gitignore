@@ -11,3 +11,7 @@ loadtest/results/*.json
 *.egg-info/
 dist/
 .DS_Store
+deploy/certs/*.crt
+deploy/certs/*.pem
+.logs/
+data/

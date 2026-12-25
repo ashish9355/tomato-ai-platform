@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     admin_token: str = "change-me-admin-token"
     platform_api_key: str = "tk-platform-internal-change-me"
     refund_agent_api_key: str = "tk-refund-agent-demo-change-me"
+    agent_db_path: str = ""
+    admin_ui_url: str = ""
     seed_demo: bool = True
     gateway_url: str = "http://localhost:8000"
     control_plane_url: str = "http://localhost:8001"
@@ -82,7 +84,7 @@ class Settings(BaseSettings):
     topic_similarity_threshold: float = 0.55
     topic_llm_band_low: float = 0.30
     topic_llm_check: bool = True
-    topic_llm_model: str = "groq/llama-3.1-8b-instant"
+    topic_llm_model: str = "groq/gpt-oss-20b"
     topic_llm_timeout_s: float = 4.0
 
     # Trace pipeline

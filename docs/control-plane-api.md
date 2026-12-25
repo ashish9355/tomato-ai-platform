@@ -45,7 +45,7 @@ Money is INR (floats). Timestamps are ISO-8601 strings (UTC). IDs are UUID strin
 - `GET /api/datasets/{id}` → dataset + `"items": [{id, variables, expected, tags}]`
 - `POST /api/datasets/{id}/items` body `{items: [...]}` → `{"added": n}`
 - `GET /api/evals` → `[{id, dataset_id, dataset_name, prompt_id, prompt_name, versions, models, status: queued|running|done|failed, progress, total, summary, error, created_at, started_at, finished_at}]`
-- `POST /api/evals` body `{dataset_id, prompt_id, versions: [1, 2], models: ["groq/llama-3.3-70b-versatile", "gemini/gemini-2.5-flash"]}` → run
+- `POST /api/evals` body `{dataset_id, prompt_id, versions: [1, 2], models: ["groq/gpt-oss-120b", "gemini/gemini-3.5-flash-lite"]}` → run
 - `GET /api/evals/{id}` → run + `"summary": {"cells": [{prompt_version, model, n, passed, accuracy, errors, p50_ms, p95_ms, avg_latency_ms, avg_cost_inr, total_cost_inr, tokens_in, tokens_out}], "best": {prompt_version, model}}` + `"results": [{item_id, prompt_version, model, output, expected, score, passed, latency_ms, cost_inr, tokens_in, tokens_out, served_by, error, trace_id}]`
 
 ## Traces

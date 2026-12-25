@@ -28,48 +28,70 @@ providers:
     enabled_env: MOCK_PROVIDER_ENABLED
 
 models:
-  - id: groq/llama-3.3-70b-versatile
+  # Verified against GET /models on 2026-12-21 (Groq retired the Llama 3.x models; Gemini 2.5 is closed to new keys).
+  - id: groq/gpt-oss-120b
     provider: groq
-    upstream: llama-3.3-70b-versatile
-    price_in_usd: 0.59
-    price_out_usd: 0.79
+    upstream: openai/gpt-oss-120b
+    aliases: [gpt-oss-120b]
+    price_in_usd: 0.15
+    price_out_usd: 0.60
+    quality: 0.86
+    ttft_ms_prior: 450
+    tools: true
+    json_schema: true
+    context: 131072
+    extra_body:
+      reasoning_effort: low
+  - id: groq/qwen3.8-27b
+    provider: groq
+    upstream: qwen/qwen3.8-27b
+    aliases: [qwen3.8-27b]
+    price_in_usd: 0.29
+    price_out_usd: 0.59
     quality: 0.80
     ttft_ms_prior: 300
     tools: true
-    json_schema: false
+    json_schema: true
     context: 131072
-  - id: groq/llama-3.1-8b-instant
+  - id: groq/gpt-oss-20b
     provider: groq
-    upstream: llama-3.1-8b-instant
-    price_in_usd: 0.05
-    price_out_usd: 0.08
-    quality: 0.55
-    ttft_ms_prior: 180
+    upstream: openai/gpt-oss-20b
+    aliases: [gpt-oss-20b]
+    price_in_usd: 0.075
+    price_out_usd: 0.30
+    quality: 0.74
+    ttft_ms_prior: 400
     tools: true
-    json_schema: false
+    json_schema: true
     context: 131072
-  - id: gemini/gemini-2.5-flash
+    extra_body:
+      reasoning_effort: low
+  - id: gemini/gemini-3.5-flash-lite
     provider: gemini
-    upstream: gemini-2.5-flash
-    price_in_usd: 0.30
-    price_out_usd: 2.50
-    quality: 0.88
-    ttft_ms_prior: 900
+    upstream: gemini-3.5-flash-lite
+    aliases: [gemini-3.5-flash-lite]
+    price_in_usd: 0.10
+    price_out_usd: 0.40
+    quality: 0.82
+    ttft_ms_prior: 1000
     tools: true
     json_schema: true
     context: 1048576
     extra_body:
       reasoning_effort: none
-  - id: gemini/gemini-2.5-flash-lite
+  - id: gemini/gemini-3.1-flash-lite
     provider: gemini
-    upstream: gemini-2.5-flash-lite
-    price_in_usd: 0.10
-    price_out_usd: 0.40
-    quality: 0.72
-    ttft_ms_prior: 500
+    upstream: gemini-3.1-flash-lite
+    aliases: [gemini-3.1-flash-lite]
+    price_in_usd: 0.075
+    price_out_usd: 0.30
+    quality: 0.76
+    ttft_ms_prior: 800
     tools: true
     json_schema: true
     context: 1048576
+    extra_body:
+      reasoning_effort: none
   - id: ollama/qwen2.5:3b
     provider: ollama
     upstream: qwen2.5:3b

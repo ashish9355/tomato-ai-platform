@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { UNAUTHORIZED_EVENT, clearToken, getToken, setToken } from './api'
+import { TOKEN_KEY, UNAUTHORIZED_EVENT, clearToken, getToken, setToken } from './api'
 import { toast } from './lib/stores'
 
 interface AuthState {
@@ -34,7 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout()
     }
     const onStorage = (e: StorageEvent) => {
-      if (e.key === null || e.key === 'tomato_admin_token') setTokenState(getToken())
+      if (e.key === null || e.key === TOKEN_KEY) setTokenState(getToken())
     }
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
     window.addEventListener('storage', onStorage)

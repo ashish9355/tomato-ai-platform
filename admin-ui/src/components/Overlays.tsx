@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
+import { TriangleExclamationPoint, CircleCheck, Info, X, CircleX } from 'lucide-react'
 import { confirmStore, dismissToast, toastStore } from '../lib/stores'
 import { Modal, cx } from './ui'
 
@@ -17,9 +17,9 @@ export function Toaster() {
           )}
         >
           {t.kind === 'error' ? (
-            <XCircle className="mt-0.5 h-4 w-4 flex-none text-red-600" />
+            <CircleX className="mt-0.5 h-4 w-4 flex-none text-red-600" />
           ) : t.kind === 'success' ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 flex-none text-emerald-600" />
+            <CircleCheck className="mt-0.5 h-4 w-4 flex-none text-emerald-600" />
           ) : (
             <Info className="mt-0.5 h-4 w-4 flex-none text-blue-600" />
           )}
@@ -50,7 +50,7 @@ export function ConfirmHost() {
       size="sm"
       title={
         <span className="flex items-center gap-2">
-          {req?.danger && <AlertTriangle className="h-4 w-4 text-red-600" />}
+          {req?.danger && <TriangleExclamationPoint className="h-4 w-4 text-red-600" />}
           {req?.title}
         </span>
       }

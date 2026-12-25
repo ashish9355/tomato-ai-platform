@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import { AlertTriangle, Check, Copy, Inbox, Loader2, RefreshCw, X } from 'lucide-react'
+import { TriangleExclamationPoint, Check, Copy, Inbox, LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { errorMessage } from '../api'
 import { absTime, relTime } from '../lib/format'
 
@@ -115,7 +115,7 @@ export function Badge({
 }
 
 export function Spinner({ className }: { className?: string }) {
-  return <Loader2 className={cx('h-4 w-4 animate-spin', className)} />
+  return <LoaderCircle className={cx('h-4 w-4 animate-spin', className)} />
 }
 
 export function Skeleton({ className }: { className?: string }) {
@@ -191,7 +191,7 @@ export function ErrorAlert({
 }) {
   return (
     <div className={cx('flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800', className)}>
-      <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" />
+      <TriangleExclamationPoint className="mt-0.5 h-4 w-4 flex-none" />
       <div className="min-w-0 flex-1">
         <div className="font-medium">{title}</div>
         <div className="break-words text-red-700">{errorMessage(error)}</div>
@@ -213,7 +213,7 @@ export function InfoAlert({ children, tone = 'amber' }: { children: ReactNode; t
         tone === 'amber' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-blue-200 bg-blue-50 text-blue-900',
       )}
     >
-      <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" />
+      <TriangleExclamationPoint className="mt-0.5 h-4 w-4 flex-none" />
       <div className="min-w-0">{children}</div>
     </div>
   )

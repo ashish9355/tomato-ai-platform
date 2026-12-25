@@ -1,9 +1,10 @@
 """Per-key RPM (sliding window) and per-team INR/token budgets, enforced atomically in one Redis Lua call.
 
-Budgets use *reservations*: before calling a provider we reserve an upper-bound estimate (input chars/4 at the
-primary model's input price + max_tokens at its output price). After the response we reconcile the
-reservation to the exact provider-reported usage (or refund it on cache hits / failures). This bounds
-overspend under concurrency without a database round trip on the hot path.
+Budgets use *reservations*: a request is admitted while (settled spend + in-flight reservations) is below the
+budget, and then reserves an upper-bound estimate (input chars/4 at the primary model's input price + max_tokens at
+its output price). After the response the reservation is reconciled to the exact provider-reported usage (or
+refunded on cache hits / failures). Concurrent requests see each other's reservations, so overspend is bounded by
+roughly one request's cost, without a database round trip on the hot path.
 
 Spend counters live in Redis per budget period (IST calendar). If the counter is missing (Redis flushed,
 period rolled over, budget newly configured) it is rehydrated from Postgres ``usage_daily``.
@@ -46,8 +47,8 @@ if tracked then
   if redis.call('EXISTS', KEYS[2]) == 0 then return {4, 0, count} end
   cost = tonumber(redis.call('HGET', KEYS[2], 'cost') or '0')
   tok = tonumber(redis.call('HGET', KEYS[2], 'tokens') or '0')
-  if budget >= 0 and cost + est_cost > budget then return {2, cost, count} end
-  if tbudget >= 0 and tok + est_tok > tbudget then return {3, tok, count} end
+  if budget >= 0 and cost >= budget then return {2, cost, count} end
+  if tbudget >= 0 and tok >= tbudget then return {3, tok, count} end
   redis.call('HINCRBY', KEYS[2], 'cost', est_cost)
   redis.call('HINCRBY', KEYS[2], 'tokens', est_tok)
   redis.call('EXPIRE', KEYS[2], ttl)
@@ -167,7 +168,7 @@ class Limiter:
             hdrs = {"Retry-After": str(reset)} if reset else {}
             if code == 2:
                 spent = int(res[1]) / MICRO_PAISE_PER_INR
-                msg = (f"Team budget exceeded: spent ₹{spent:.4f} of ₹{team.budget_inr:.4f} ({team.budget_period}). "
+                msg = (f"Team budget exceeded: spent ₹{spent:.6f} of ₹{team.budget_inr:.6f} ({team.budget_period}). "
                        "Ask your platform admin to raise the budget.")
                 extra = {"budget_inr": team.budget_inr, "spent_inr": round(spent, 6), "period": team.budget_period,
                          "estimated_request_inr": round(est_cost / MICRO_PAISE_PER_INR, 6)}

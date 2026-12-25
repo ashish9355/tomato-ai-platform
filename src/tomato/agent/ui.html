@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tomato · Refund agent</title>
+<style>
+  :root { --red:#e23744; --bg:#0f1115; --panel:#171a21; --muted:#8b93a7; --line:#262b36; --ok:#22c55e; --warn:#f59e0b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:#e6e8ee; }
+  header { display:flex; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--line); background:var(--panel); }
+  header h1 { font-size:16px; margin:0; } header .sub { color:var(--muted); font-size:12px; }
+  header .spacer { flex:1; } a { color:#7dd3fc; }
+  select, input, button, textarea { font:inherit; color:inherit; background:#0b0d11; border:1px solid var(--line); border-radius:8px; padding:7px 10px; }
+  button { background:var(--red); border-color:var(--red); color:white; cursor:pointer; font-weight:600; }
+  button.ghost { background:transparent; color:#e6e8ee; border-color:var(--line); font-weight:500; }
+  main { display:grid; grid-template-columns: minmax(380px, 1.1fr) minmax(360px, 1fr); gap:14px; padding:14px; height:calc(100vh - 58px); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; display:flex; flex-direction:column; min-height:0; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0; padding:10px 14px; border-bottom:1px solid var(--line); display:flex; gap:8px; align-items:center; }
+  #chat { flex:1; overflow:auto; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:85%; padding:9px 12px; border-radius:12px; white-space:pre-wrap; }
+  .user { align-self:flex-end; background:#3b1d22; border:1px solid #5b2730; }
+  .bot { align-self:flex-start; background:#11151c; border:1px solid var(--line); }
+  .err { align-self:flex-start; background:#2a1a0b; border:1px solid #6b4a14; }
+  form { display:flex; gap:8px; padding:10px; border-top:1px solid var(--line); }
+  form input { flex:1; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; padding:8px 10px 0; }
+  .chip { font-size:12px; padding:4px 8px; border-radius:999px; border:1px solid var(--line); cursor:pointer; color:#cbd5e1; background:#0b0d11; }
+  #steps { flex:1; overflow:auto; padding:10px 14px; font-size:12.5px; }
+  .step { border-left:3px solid var(--line); padding:6px 10px; margin:6px 0; background:#11151c; border-radius:0 8px 8px 0; }
+  .step.llm { border-color:#7c3aed; } .step.tool { border-color:var(--ok); } .step.error { border-color:var(--warn); }
+  .k { color:var(--muted); } code, pre { font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  pre { margin:4px 0 0; white-space:pre-wrap; word-break:break-word; max-height:180px; overflow:auto; color:#cbd5e1; }
+  .badge { display:inline-block; padding:1px 7px; border-radius:999px; font-size:11px; border:1px solid var(--line); margin-left:4px; }
+  .fb { background:#3a2a07; border-color:#6b4a14; color:#fcd34d; }
+  table { width:100%; border-collapse:collapse; font-size:12px; } td, th { padding:5px 8px; border-bottom:1px solid var(--line); text-align:left; }
+  th { color:var(--muted); font-weight:500; } #orders { max-height:34vh; overflow:auto; }
+  .right { display:grid; grid-template-rows: 1fr auto; gap:14px; min-height:0; }
+</style>
+</head>
+<body>
+<header>
+  <span style="font-size:22px">🍅</span>
+  <div><h1>Tomato refund-resolution agent</h1><div class="sub">Every LLM call goes through the Tomato AI gateway (routing, fallback, PII redaction, budgets, traces)</div></div>
+  <div class="spacer"></div>
+  <label class="sub">Chaos
+    <select id="chaos">
+      <option value="">none</option>
+      <option value="fail-provider=groq">fail groq</option>
+      <option value="fail-provider=gemini">fail gemini</option>
+      <option value="fail-provider=groq,gemini">fail groq + gemini</option>
+    </select>
+  </label>
+  <a id="traces" target="_blank" href="#">View traces ↗</a>
+  <button class="ghost" id="new">New conversation</button>
+  <button class="ghost" id="reset">Reset DB</button>
+</header>
+<main>
+  <section class="card">
+    <h2>Conversation <span id="sid" class="badge"></span></h2>
+    <div id="chat"></div>
+    <div class="chips" id="chips"></div>
+    <form id="f"><input id="m" placeholder="e.g. My order ORD-1003 is missing the fries, my number is 9123456780" autocomplete="off" /><button>Send</button></form>
+  </section>
+  <section class="right">
+    <div class="card" style="min-height:0"><h2>Agent steps (LLM calls via gateway + tool calls)</h2><div id="steps"><div class="k">Steps appear here.</div></div></div>
+    <div class="card"><h2>Mock orders DB <button class="ghost" id="reload" style="padding:2px 8px;font-size:11px">refresh</button></h2><div id="orders"></div></div>
+  </section>
+</main>
+<script>
+const ADMIN = "__ADMIN_UI__";
+let sid = null;
+const $ = (id) => document.getElementById(id);
+const examples = [
+  "Hi, my order ORD-1001 never arrived. Can I get my money back?",
+  "My order ORD-1003 came without the fries. Phone 9123456780.",
+  "ORD-1002 pizza was cold and soggy 😞",
+  "ORD-1005 was super late, 55 minutes after the promised time",
+  "Mera order ORD-1009 galat aaya, kisi aur ka khana tha",
+  "I want a refund for ORD-1006, two party packs missing",
+  "ORD-1008 cold coffee, I just don't like it anymore",
+];
+examples.forEach(t => { const c = document.createElement("span"); c.className = "chip"; c.textContent = t; c.onclick = () => { $("m").value = t; $("m").focus(); }; $("chips").appendChild(c); });
+function esc(s) { return String(s ?? "").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+function add(cls, text) { const d = document.createElement("div"); d.className = "msg " + cls; d.textContent = text; $("chat").appendChild(d); $("chat").scrollTop = 1e9; return d; }
+function traceHref(q) { return (ADMIN || "") + "/traces" + q; }
+function renderSteps(steps) {
+  const box = $("steps"); if (box.querySelector(".k")) box.innerHTML = "";
+  for (const s of steps) {
+    const d = document.createElement("div"); d.className = "step " + s.type;
+    if (s.type === "llm") {
+      d.innerHTML = `<b>LLM</b> <span class="k">via gateway →</span> <code>${esc(s.model)}</code>
+        ${s.fallback ? '<span class="badge fb">fallback</span>' : ""}
+        ${s.pii_redacted ? `<span class="badge">PII redacted: ${s.pii_redacted}</span>` : ""}
+        <span class="badge">₹${(s.cost_inr||0).toFixed(6)}</span><span class="badge">${esc(s.latency_ms)} ms</span>
+        ${s.tool_calls?.length ? `<div class="k">wants tools: ${esc(s.tool_calls.join(", "))}</div>` : ""}
+        <div class="k">trace: <a target="_blank" href="${traceHref("/" + s.request_id)}">${esc(s.request_id)}</a></div>`;
+    } else if (s.type === "tool") {
+      d.innerHTML = `<b>tool</b> <code>${esc(s.name)}</code><pre>${esc(JSON.stringify(s.arguments))}</pre><pre>${esc(JSON.stringify(s.result, null, 1))}</pre>`;
+    } else {
+      d.innerHTML = `<b>gateway ${esc(s.status)}</b> ${esc(s.detail)}`;
+    }
+    box.appendChild(d);
+  }
+  box.scrollTop = 1e9;
+}
+async function loadOrders() {
+  const r = await fetch("api/orders").then(r => r.json());
+  const rows = r.orders.map(o => `<tr><td>${o.id}</td><td>${esc(o.customer)}</td><td>${esc(o.restaurant)}</td><td>₹${o.value_inr}</td><td>${o.status}</td><td>${esc((o.delivered_at||"-").slice(11))}</td></tr>`).join("");
+  const refunds = r.refunds.map(x => `<tr><td>${x.id}</td><td>${x.order_id}</td><td>₹${x.amount_inr}</td><td>${x.rule}</td><td colspan=2>${esc(x.reason)}</td></tr>`).join("");
+  const esc_ = r.escalations.map(x => `<tr><td>${x.id}</td><td>${x.order_id}</td><td colspan=4>${esc(x.reason)}</td></tr>`).join("");
+  $("orders").innerHTML = `<table><tr><th>order</th><th>customer</th><th>restaurant</th><th>value</th><th>status</th><th>delivered</th></tr>${rows}</table>`
+    + (refunds ? `<table><tr><th colspan=6>Refunds issued by the agent</th></tr>${refunds}</table>` : "")
+    + (esc_ ? `<table><tr><th colspan=6>Escalations</th></tr>${esc_}</table>` : "");
+}
+function setSid(s) { sid = s; $("sid").textContent = s || "new"; $("traces").href = traceHref(s ? "?session_id=" + encodeURIComponent(s) : ""); }
+$("f").onsubmit = async (e) => {
+  e.preventDefault(); const text = $("m").value.trim(); if (!text) return; $("m").value = "";
+  add("user", text); const wait = add("bot", "…thinking");
+  try {
+    const r = await fetch("api/chat", { method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ message: text, session_id: sid, chaos: $("chaos").value || null }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail ? JSON.stringify(j.detail) : r.statusText);
+    setSid(j.session_id); wait.textContent = j.reply; if (j.steps.some(s => s.type === "error")) wait.className = "msg err";
+    renderSteps(j.steps); loadOrders();
+  } catch (err) { wait.className = "msg err"; wait.textContent = "Error: " + err.message; }
+};
+$("new").onclick = () => { setSid(null); $("chat").innerHTML = ""; $("steps").innerHTML = '<div class="k">Steps appear here.</div>'; };
+$("reset").onclick = async () => { await fetch("api/reset", {method: "POST"}); $("new").onclick(); loadOrders(); };
+$("reload").onclick = loadOrders;
+setSid(null); loadOrders();
+add("bot", "Hi! I'm Tomato's refund assistant. Tell me your order id (e.g. ORD-1003) and what went wrong. Hindi bhi chalega 🙂");
+</script>
+</body>
+</html>

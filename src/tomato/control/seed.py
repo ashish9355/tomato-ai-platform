@@ -25,13 +25,13 @@ ROUTES: list[dict[str, Any]] = [
     {"name": "cheap", "strategy": "cheapest", "candidates": [], "config": {}},
     {"name": "fast", "strategy": "fastest", "candidates": [], "config": {}},
     {"name": "agent", "strategy": "best_quality",
-     "candidates": ["groq/llama-3.3-70b-versatile", "gemini/gemini-2.5-flash", "gemini/gemini-2.5-flash-lite"], "config": {}},
+     "candidates": ["groq/gpt-oss-120b", "gemini/gemini-3.5-flash-lite", "groq/qwen3.8-27b"], "config": {}},
     {"name": "support", "strategy": "best_quality",
-     "candidates": ["groq/llama-3.3-70b-versatile", "gemini/gemini-2.5-flash"],
-     "config": {"shadow": {"model": "gemini/gemini-2.5-flash-lite", "sample_rate": 0.25}}},
+     "candidates": ["groq/gpt-oss-120b", "gemini/gemini-3.5-flash-lite"],
+     "config": {"shadow": {"model": "gemini/gemini-3.1-flash-lite", "sample_rate": 0.25}}},
     {"name": "support-ab", "strategy": "ab", "candidates": [],
-     "config": {"variants": [{"name": "llama-70b", "model": "groq/llama-3.3-70b-versatile", "weight": 50},
-                             {"name": "gemini-flash", "model": "gemini/gemini-2.5-flash", "weight": 50}]}},
+     "config": {"variants": [{"name": "gpt-oss-120b", "model": "groq/gpt-oss-120b", "weight": 50},
+                             {"name": "gemini-3.5-flash-lite", "model": "gemini/gemini-3.5-flash-lite", "weight": 50}]}},
 ]
 
 TEAMS: list[dict[str, Any]] = [
@@ -102,8 +102,25 @@ PROMPTS: list[dict[str, Any]] = [
                            "escalate. Keep replies short, warm and in the customer's language (English or Hindi)."}],
              "variables": [{"name": "customer_name", "default": "the customer"}],
              "params": {"temperature": 0.2}},
+            {"notes": "v2: order-id-first tool strategy, act without re-confirmation, mirror the customer's language",
+             "template": [{"role": "system", "content":
+                           "You are Tomato's refund resolution agent talking to {{ customer_name }}.\n"
+                           "Workflow:\n"
+                           "1. If the customer mentions an order id (like ORD-1234), call get_order with it. Only call "
+                           "lookup_customer when there is no order id but a phone/email is given. Never call a tool with empty "
+                           "arguments; ask the customer instead.\n"
+                           "2. Classify the issue (not_delivered, cancelled, wrong_order, missing_items, quality_issue, "
+                           "late_delivery, changed_mind, other) and call check_refund_policy.\n"
+                           "3. If the decision is full_refund or partial_refund, call issue_refund right away for max_refund_inr "
+                           "(do not ask for confirmation). If it is escalate, call escalate_to_human. If need_info, ask the "
+                           "missing question. If no_refund, explain the rule kindly.\n"
+                           "4. Reply in 1-3 short sentences in the same language and script the customer used (English, Hindi "
+                           "or Hinglish), mentioning the amount and refund id when a refund was issued.\n"
+                           "Never invent order details or amounts; only tool results are facts.\n" + REFUND_POLICY}],
+             "variables": [{"name": "customer_name", "default": "the customer"}],
+             "params": {"temperature": 0.2}},
         ],
-        "labels": {"production": 1},
+        "labels": {"production": 2, "previous": 1},
     },
 ]
 
