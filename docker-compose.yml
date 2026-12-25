@@ -1,0 +1,157 @@
+name: tomato
+
+x-app: &app
+  build: .
+  image: tomato-ai-platform:latest
+  env_file: .env
+  restart: unless-stopped
+  environment: &app-env
+    DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
+    REDIS_URL: redis://redis:6379/0
+    CLICKHOUSE_URL: http://clickhouse:8123
+    OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    GATEWAY_URL: http://gateway:8000
+    CONTROL_PLANE_URL: http://control-plane:8001
+    FASTEMBED_CACHE_DIR: /models
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: tomato
+      POSTGRES_DB: tomato
+    command: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB"]
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tomato"]
+      interval: 3s
+      retries: 30
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--save", "", "--maxmemory-policy", "noeviction"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 30
+    restart: unless-stopped
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    environment:
+      CLICKHOUSE_USER: tomato
+      CLICKHOUSE_PASSWORD: tomato
+      CLICKHOUSE_DB: tomato
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports: ["127.0.0.1:8123:8123"]
+    volumes: [chdata:/var/lib/clickhouse]
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8123/ping"]
+      interval: 3s
+      retries: 40
+    restart: unless-stopped
+
+  gateway:
+    <<: *app
+    command: ["sh", "scripts/run_gateway.sh"]
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      <<: *app-env
+      GATEWAY_WORKERS: ${GATEWAY_WORKERS:-2}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 5s
+      retries: 60
+      start_period: 20s
+
+  control-plane:
+    <<: *app
+    command: ["uvicorn", "tomato.control.main:app", "--host", "0.0.0.0", "--port", "8001", "--proxy-headers"]
+    ports: ["127.0.0.1:8001:8001"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+
+  trace-worker:
+    <<: *app
+    command: ["python", "-m", "tomato.workers.trace_worker"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+
+  jobs-worker:
+    <<: *app
+    command: ["python", "-m", "tomato.workers.jobs_worker"]
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  refund-agent:
+    <<: *app
+    command: ["uvicorn", "tomato.agent.main:app", "--host", "0.0.0.0", "--port", "8002", "--root-path", "/agent"]
+    ports: ["127.0.0.1:8002:8002"]
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  mcp-server:
+    <<: *app
+    command: ["python", "-m", "tomato.mcp_server", "--http", "--port", "8003"]
+    ports: ["127.0.0.1:8003:8003"]
+    depends_on:
+      control-plane: { condition: service_started }
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    ports: ["8080:8080"]
+    depends_on: [gateway, control-plane, refund-agent, grafana]
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
+    volumes: [./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro]
+    ports: ["127.0.0.1:9090:9090"]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    environment:
+      GF_SERVER_ROOT_URL: "%(protocol)s://%(domain)s/grafana/"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-tomato-admin}
+      GF_INSTALL_PLUGINS: grafana-clickhouse-datasource
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus, clickhouse]
+    restart: unless-stopped
+
+  tunnel:
+    image: cloudflare/cloudflared:2024.12.2
+    profiles: ["tunnel"]
+    command: ["tunnel", "--no-autoupdate", "--url", "http://web:8080"]
+    depends_on: [web]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  chdata:

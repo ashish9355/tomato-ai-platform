@@ -1,0 +1,10 @@
+.env
+.venv
+.git
+**/__pycache__
+**/node_modules
+admin-ui/dist
+loadtest/results
+.pytest_cache
+.ruff_cache
+.fastembed_cache
