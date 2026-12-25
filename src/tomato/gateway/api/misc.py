@@ -1,4 +1,4 @@
-"""Models list, feedback, health, metrics and small admin endpoints on the gateway."""
+﻿"""Models list, feedback, health, metrics and small admin endpoints on the gateway."""
 from __future__ import annotations
 
 import hmac
@@ -23,6 +23,16 @@ def _st(request: Request) -> AppState:
 def _require_admin(st: AppState, token: str | None) -> None:
     if not token or not hmac.compare_digest(token, st.s.admin_token):
         raise GatewayError(401, "Admin token required (X-Admin-Token).", "authentication_error", "invalid_admin_token")
+
+
+async def _json_body(request: Request) -> dict[str, Any]:
+    try:
+        data = orjson.loads(await request.body() or b"{}")
+    except orjson.JSONDecodeError:
+        raise bad_request("Body must be valid JSON.") from None
+    if not isinstance(data, dict):
+        raise bad_request("Body must be a JSON object.")
+    return data
 
 
 @router.get("/v1/models")
@@ -115,7 +125,7 @@ async def breakers(request: Request, x_admin_token: str | None = Header(None)) -
 async def force_breaker(provider: str, request: Request, x_admin_token: str | None = Header(None)) -> dict[str, Any]:
     st = _st(request)
     _require_admin(st, x_admin_token)
-    data = orjson.loads(await request.body() or b"{}")
+    data = await _json_body(request)
     state = str(data.get("state", "closed"))
     if provider not in st.providers or state not in ("open", "closed", "half_open"):
         raise bad_request("Unknown provider or state (open | closed | half_open).")
@@ -135,7 +145,7 @@ async def reload(request: Request, x_admin_token: str | None = Header(None)) -> 
 async def purge_cache(request: Request, x_admin_token: str | None = Header(None)) -> dict[str, Any]:
     st = _st(request)
     _require_admin(st, x_admin_token)
-    data = orjson.loads(await request.body() or b"{}")
+    data = await _json_body(request)
     if data.get("entry_id"):
         return {"purged": int(await st.cache.purge_entry(int(data["entry_id"])))}
     if data.get("team_id"):

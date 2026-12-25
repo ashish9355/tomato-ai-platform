@@ -33,7 +33,8 @@ class ProviderError(Exception):
 
     @property
     def counts_for_breaker(self) -> bool:
-        if self.kind == "chaos":
+        """429 is a quota signal for one model, not provider ill-health: it must not open the provider circuit."""
+        if self.kind == "chaos" or self.status == 429:
             return False
         return not self.is_client_error
 

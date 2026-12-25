@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never \
     FASTEMBED_CACHE_DIR=/models
 
-COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
 WORKDIR /app
 
 # Optional extra root CAs (e.g. a corporate TLS-inspection proxy): drop *.crt files in deploy/certs/.

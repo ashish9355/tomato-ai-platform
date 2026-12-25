@@ -96,10 +96,18 @@ async def test_persistent_5xx_falls_back_to_other_provider_and_skips_dead_provid
 
 async def test_429_with_long_retry_after_moves_on_immediately(catalog):
     a = Scripted("alpha", [err("alpha", 429, retry_after=30)])
-    ex = setup(catalog, {"alpha": a, "beta": Scripted("beta")})
+    br = FakeBreaker()
+    ex = setup(catalog, {"alpha": a, "beta": Scripted("beta")}, br)
     t0 = time.perf_counter()
     _, served = await ex.run(cands(catalog, "alpha/big", "beta/mid"), {"messages": []}, ctx())
     assert served.id == "beta/mid" and a.calls == 1 and time.perf_counter() - t0 < 1
+    # the rate-limited model is parked for a while; other models of the same provider are not
+    c2 = ctx()
+    _, served = await ex.run(cands(catalog, "alpha/big", "alpha/small"), {"messages": []}, c2)
+    assert served.id == "alpha/small" and a.calls == 2
+    assert c2.attempts[0].error == "rate_limited_cooldown"
+    await ex.close()
+    assert ("alpha", False) not in br.records  # 429 is quota, not ill-health: never trips the breaker
 
 
 async def test_timeout_is_not_retried_on_the_same_model(catalog):

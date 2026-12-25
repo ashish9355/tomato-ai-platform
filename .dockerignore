@@ -8,3 +8,6 @@ loadtest/results
 .pytest_cache
 .ruff_cache
 .fastembed_cache
+data
+.logs
+deploy/certs/*.pem

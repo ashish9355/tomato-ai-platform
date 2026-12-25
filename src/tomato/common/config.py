@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     backoff_base_s: float = 0.2
     backoff_cap_s: float = 2.0
     max_retry_after_s: float = 2.0
+    rate_limit_cooldown_s: float = 5.0  # per-model pause after a 429 without Retry-After
     chaos_trips_breaker: bool = False
 
     breaker_window_s: int = 30

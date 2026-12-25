@@ -115,7 +115,8 @@ class JobsWorker:
     async def close(self) -> None:
         await self.gw.aclose()
 
-    async def _call(self, body: dict[str, Any], headers: dict[str, str], attempts: int = 4) -> tuple[httpx.Response | None, float, str | None]:
+    async def _call(self, body: dict[str, Any], headers: dict[str, str], attempts: int = 4,
+                    max_backoff: float = 20.0) -> tuple[httpx.Response | None, float, str | None]:
         """POST to the gateway, retrying provider rate limits (free tiers) with backoff."""
         err = None
         for i in range(attempts):
@@ -129,7 +130,7 @@ class JobsWorker:
             ms = (time.perf_counter() - t0) * 1000
             if resp.status_code in (429, 502, 503, 504) and i < attempts - 1:
                 err = resp.text[:300]
-                await asyncio.sleep(min(20.0, 2.0 * (2 ** i)) + random.random())
+                await asyncio.sleep(min(max_backoff, 2.0 * (2 ** i)) + random.random() * 2)
                 continue
             return resp, ms, None if resp.status_code == 200 else resp.text[:500]
         return None, 0.0, err
@@ -173,16 +174,18 @@ class JobsWorker:
             items = await self.pool.fetch("SELECT id, variables, expected FROM dataset_items WHERE dataset_id = $1", run["dataset_id"])
             jobs = [(it, v, m) for it in items for v in run["versions"] for m in run["models"]]
             random.shuffle(jobs)  # spread load across providers
-            sem = asyncio.Semaphore(4)
+            # At most 2 in flight per model: free-tier provider quotas are per model, and a rate-limited eval item
+            # measures the quota, not the prompt.
+            sems = {m: asyncio.Semaphore(2) for m in run["models"]}
             results: list[dict[str, Any]] = []
 
             async def one(it: asyncpg.Record, version: int, model: str) -> None:
-                async with sem:
+                async with sems[model]:
                     body = {"model": model, "messages": [],
                             "prompt": {"name": prompt_name, "version": version, "variables": it["variables"]}}
                     headers = {"X-Tomato-No-Fallback": "1", "X-Tomato-Cache": "bypass",
                                "X-Tomato-Tags": f"eval,run:{str(rid)[:8]},v{version}"}
-                    resp, ms, err = await self._call(body, headers)
+                    resp, ms, err = await self._call(body, headers, attempts=7, max_backoff=30.0)
                     output, tin, tout, cost, served, trace = None, 0, 0, 0.0, None, None
                     if resp is not None:
                         trace = resp.headers.get("x-tomato-request-id")

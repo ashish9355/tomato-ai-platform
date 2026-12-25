@@ -9,7 +9,7 @@ x-app: &app
     DATABASE_URL: postgresql://tomato:tomato@postgres:5432/tomato
     REDIS_URL: redis://redis:6379/0
     CLICKHOUSE_URL: http://clickhouse:8123
-    OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
     GATEWAY_URL: http://gateway:8000
     CONTROL_PLANE_URL: http://control-plane:8001
     FASTEMBED_CACHE_DIR: /models
@@ -121,6 +121,32 @@ services:
     depends_on: [gateway, control-plane, refund-agent, grafana]
     restart: unless-stopped
 
+  # Local last-resort model: keeps requests succeeding even when every cloud provider is down.
+  ollama:
+    image: ollama/ollama:latest
+    # Trust extra root CAs (TLS-inspecting proxies) for model downloads, then serve.
+    entrypoint: ["sh", "-c", "cat /certs/*.crt >> /etc/ssl/certs/ca-certificates.crt 2>/dev/null; exec /bin/ollama serve"]
+    environment:
+      OLLAMA_KEEP_ALIVE: 24h
+      OLLAMA_NUM_PARALLEL: "2"
+    volumes:
+      - ollamadata:/root/.ollama
+      - ./deploy/certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 30
+    restart: unless-stopped
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    entrypoint: ["sh", "-c", "ollama pull qwen2.5:3b"]
+    environment:
+      OLLAMA_HOST: ollama:11434
+    depends_on:
+      ollama: { condition: service_healthy }
+    restart: "no"
+
   prometheus:
     image: prom/prometheus:v2.55.1
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
@@ -154,3 +180,4 @@ volumes:
   pgdata:
   redisdata:
   chdata:
+  ollamadata:

@@ -1,4 +1,4 @@
-# Tomato model catalog.
+﻿# Tomato model catalog.
 # Prices are public list prices in USD per 1M tokens; the gateway converts to INR with `usd_inr`.
 # `quality` is a 0..1 prior used by the best_quality strategy (refresh it from eval results).
 # `ttft_ms_prior` seeds the EWMA used by the fastest strategy until live data exists.
@@ -38,7 +38,7 @@ models:
     quality: 0.86
     ttft_ms_prior: 450
     tools: true
-    json_schema: true
+    json_schema: false  # Groq rejects (400) instead of returning invalid output; the gateway validates + repairs
     context: 131072
     extra_body:
       reasoning_effort: low
@@ -51,7 +51,7 @@ models:
     quality: 0.80
     ttft_ms_prior: 300
     tools: true
-    json_schema: true
+    json_schema: false  # Groq rejects (400) instead of returning invalid output; the gateway validates + repairs
     context: 131072
   - id: groq/gpt-oss-20b
     provider: groq
@@ -62,7 +62,7 @@ models:
     quality: 0.74
     ttft_ms_prior: 400
     tools: true
-    json_schema: true
+    json_schema: false  # Groq rejects (400) instead of returning invalid output; the gateway validates + repairs
     context: 131072
     extra_body:
       reasoning_effort: low

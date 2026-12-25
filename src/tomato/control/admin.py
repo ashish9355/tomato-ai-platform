@@ -344,14 +344,19 @@ async def providers(request: Request) -> dict[str, Any]:
     return r.json()
 
 
+class BreakerBody(BaseModel):
+    state: Literal["open", "closed", "half_open"]
+    cooldown_s: float | None = Field(None, gt=0, le=3600)
+
+
 @router.post("/providers/{name}/breaker")
-async def force_breaker(name: str, request: Request) -> dict[str, Any]:
+async def force_breaker(name: str, body: BreakerBody, request: Request) -> dict[str, Any]:
     s = st(request)
-    body = await request.json()
-    r = await s.gw.post(f"/admin/breakers/{name}", json=body, headers=_admin_headers())
+    payload = body.model_dump(exclude_none=True)
+    r = await s.gw.post(f"/admin/breakers/{name}", json=payload, headers=_admin_headers())
     if r.status_code != 200:
         raise GatewayError(r.status_code, r.text[:300], "invalid_request_error", "breaker_update_failed")
-    await audit(s, "breaker.force", name, body)
+    await audit(s, "breaker.force", name, payload)
     return await providers(request)
 
 

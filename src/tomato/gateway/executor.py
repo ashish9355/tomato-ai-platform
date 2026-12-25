@@ -6,7 +6,8 @@ Per candidate model:
   - breaker open -> skip (unless it is the very last option and nothing was tried: one forced attempt)
   - breaker half-open -> this request is a probe: exactly one attempt, no retries
   - 5xx / connect / protocol error -> retry the same model (full-jitter exponential backoff), then move on
-  - 429 -> honour Retry-After if <= 2s, otherwise move to the next model immediately
+  - 429 -> honour Retry-After if <= 2s, otherwise move to the next model immediately; the model is parked for
+           Retry-After (default 5s) in this process. 429 never opens the provider's circuit: it is quota, not health.
   - timeout -> move on (never retry a slow model while the user waits)
   - 400-class -> the request is bad; remember the error and try the next model, which may accept it
 Streaming fails over transparently until the first content/tool-call chunk has been forwarded. After that the
@@ -105,6 +106,9 @@ class Executor:
         self.latency = latency
         self.s = get_settings()
         self._bg: set[asyncio.Task] = set()
+        # Per-model rate-limit cooldown (monotonic deadline): a 429 parks that model briefly, other models of the
+        # same provider keep serving.
+        self.cooldown_until: dict[str, float] = {}
 
     # ---- background bookkeeping (off the hot path) -------------------------------------------------
     def _spawn(self, coro) -> None:
@@ -134,6 +138,9 @@ class Executor:
             self._record(model.provider, False)
         if e.kind == "timeout":
             self.latency.observe(model.id, "total", ms)
+        if e.status == 429:
+            pause = min(max(e.retry_after or self.s.rate_limit_cooldown_s, 0.5), 60.0)
+            self.cooldown_until[model.id] = time.monotonic() + pause
         if e.provider_wide:
             ctx.dead_providers.add(model.provider)
 
@@ -158,9 +165,12 @@ class Executor:
             e = ProviderError(p, model.id, "chaos", f"chaos: provider '{p}' forced to fail", 503)
             self._on_failure(ctx, model, e, 0.0, False, 0)
             return None
+        tried = any(a.outcome != "skipped" for a in ctx.attempts)
+        if self.cooldown_until.get(model.id, 0.0) > time.monotonic() and not (is_last and not tried):
+            ctx.attempts.append(Attempt(model.id, p, "skipped", error="rate_limited_cooldown"))
+            return None
         decision = await self.breaker.acquire(p)
         if decision == "deny":
-            tried = any(a.outcome != "skipped" for a in ctx.attempts)
             if is_last and not tried:
                 ctx.attempts.append(Attempt(model.id, p, "skipped", error="circuit_open_forced_attempt"))
                 return "allow"
