@@ -1,9 +1,12 @@
 # 🍅 Tomato AI Platform
 
-An internal AI platform for Tomato's 40 product teams. It is an **OpenAI-compatible LLM gateway** that teams call instead of
-calling providers directly. It adds routing, fallbacks with a circuit breaker, a semantic cache, guardrails, budgets, a
-prompt registry with evals, and async tracing, plus a control plane with an admin UI. To prove it works, a
-**reference refund-resolution agent** runs on it end to end.
+Tomato has 40 product teams, and each one called the LLM providers on its own. The bill was unpredictable, one provider
+outage took customer support down for 3 hours, nobody knew which prompt version was live, and customers' phone numbers
+ended up in logs.
+
+This project puts **one OpenAI-compatible gateway** in front of all providers. A team changes one URL and gets fallbacks,
+budgets, caching, guardrails and traces. Around it there is an admin UI, a prompt registry with evals, and a
+**refund agent** that uses the whole platform the way a real team would.
 
 > **Live:** <http://34.57.33.25/> (admin UI at `/`, gateway at `/v1`, agent at `/agent/`, Grafana at `/grafana/`, MCP at `/mcp`).
 > No login needed. [Try every feature](#try-every-feature) has the steps.
@@ -445,25 +448,32 @@ admin-ui/  deploy/  migrations/  loadtest/  scripts/  tests/  docs/
 
 ## AI usage log
 
-I built this project with **GitHub Copilot CLI (Claude models)** as a coding agent. The agent wrote most of the code, tests,
-configuration and documentation. I gave it the brief, decided what to build and what to drop, and set up the deployment.
+I made this project together with an AI coding agent, **GitHub Copilot CLI (Claude models)**. To be open about it: the AI
+wrote most of the code, the tests and the docs. My part was deciding what to build, trying it out like a user would, and
+getting it live.
 
-| Step | AI agent | Me |
-|---|---|---|
-| Design | Proposed the services, data stores and request pipeline | Set the goal and requirements from the brief |
-| Code | Wrote the gateway, control plane, workers, refund agent, MCP server and admin UI | Used the running app and asked for changes, such as no login for evaluators and no separate demo page |
-| Testing | Wrote and ran the unit tests, the smoke test and the load test, and fixed what they found | Decided when it was ready to deploy |
-| Deployment | Wrote the Docker setup and the server script | Created the provider keys and the Google Cloud server, installed the platform and reserved its address |
-| Documentation | Wrote the README, `ARCHITECTURE.md` and the API reference | Asked for the explanations I needed |
+**What I did**
 
-Where the AI was wrong, and what showed it:
+* Chose the stack and the scope: Python with FastAPI, Postgres with pgvector, Redis, ClickHouse and React, with Groq, Gemini
+  and a local model as providers. I went for every item in the brief, including the bonuses.
+* Decided how evaluators should meet the project: the real admin pages, open without a login, instead of a separate demo page.
+* Asked whether a brand-new server would have anything to show. It didn't. That question led to the sample traffic, the
+  automatic reset, and a fix for the refund agent, which stopped giving refunds after a day.
+* Got it live: created the provider keys and the Google Cloud server, installed the platform on it and reserved its address.
 
-* **Rate limits counted as outages.** The first circuit breaker treated a 429 as a provider failure, so one busy eval run
-  blocked Groq for every team. A failed smoke test showed it. A 429 now pauses only that model.
-* **Missing answers counted as wrong answers.** In the first eval run, 8 of 24 Groq calls failed and were scored as wrong.
-  Errors now have their own column, and calls are spaced.
-* **A wrong guess about the free quota.** The sample traffic was planned for 1,000 Groq requests a day. The real limit is 100
-  per model, so it now sends one scenario an hour.
+**What the AI did**
 
-Models also run inside the product: they answer the requests, decide unclear blocked topics and compare shadow answers. A
-local embedding model serves the semantic cache and the topic check.
+* Proposed the architecture and wrote the gateway, control plane, workers, refund agent, MCP server and admin UI.
+* Wrote and ran the unit tests, the smoke test and the load test, and fixed what they found.
+* Wrote the Docker setup, the server script and the documentation.
+
+**Where the AI got it wrong**
+
+* It treated a rate limit (429) like an outage, so one busy eval run blocked Groq for every team. A failed smoke test showed
+  it. Now a rate limit pauses only that one model.
+* It counted unanswered eval calls as wrong answers: 8 of 24 Groq calls in the first run. Errors now have their own column.
+* It assumed Groq's free quota was 1,000 requests a day. It is 100 per model, so the sample traffic now sends one scenario
+  an hour.
+
+The product itself also uses models while it runs: to answer requests, to decide unclear blocked topics and to compare
+shadow answers. A local embedding model serves the semantic cache and the topic check.
