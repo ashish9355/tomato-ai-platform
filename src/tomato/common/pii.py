@@ -1,6 +1,6 @@
 """PII detection and reversible redaction.
 
-Covers Indian phone numbers, email, Aadhaar, PAN, UPI IDs and card numbers, including Hindi/Hinglish input:
+Covers Indian phone numbers, email, Aadhaar, PAN, UPI IDs, bank IFSC codes and card numbers, including Hindi/Hinglish input:
 any Unicode decimal digits (e.g. Devanagari ०-९) are normalised before matching, and phone/Aadhaar numbers
 spelled out in English, Hindi (देवनागरी) or romanised Hindi ("nau aath saat ...") are detected too.
 

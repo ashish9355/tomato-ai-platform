@@ -210,7 +210,7 @@ Every item of the brief is built and works on the live link. "Good to know" list
 | M2 Routing and resilience | Done | The last fallback is a small local model, which can take 10 to 30 s |
 | M3 Budgets and rate limits | Done | A budget can be exceeded by about one request |
 | M4 Semantic cache | Done | Strict on purpose: some rewordings miss rather than risk a wrong answer |
-| M5 Guardrails | Done | Personal data is found by patterns (phone, email, Aadhaar, PAN, UPI, card), not names or addresses |
+| M5 Guardrails | Done | Personal data is found by patterns (phone, email, Aadhaar, PAN, UPI, card, bank IFSC code), not names or addresses |
 | M6 Prompts and evals | Done | Promotion is a manual step after reading the eval |
 | M7 Observability | Done | Traces are kept for 90 days |
 | M8 Reference agent | Done | Works on a mock orders database, which resets when idle |
@@ -231,7 +231,7 @@ Not built: user accounts, HTTPS on the live link, and a spending limit across al
 | **M2 Routing and resilience** | Per-route strategy `cheapest` / `fastest` (live EWMA TTFT) / `best_quality` / `ab`. Capability filters (tools, context, allow-list). Fallback on 429, 5xx, timeouts and connect errors. One retry with full-jitter backoff (never retries a timeout; honours `Retry-After` ≤ 2s). Request deadline. Distributed circuit breaker. Streams fail over transparently until the first token. | `gateway/routing/`, `gateway/executor.py` |
 | **M3 Budgets and limits** | Per-key RPM (sliding window). Per-team ₹ and token budgets (daily / monthly / total, IST calendar), enforced atomically in one Redis Lua call with reservations, then reconciled to the provider-reported `usage`. Clear 429s: `rate_limit_exceeded` with `Retry-After`, `budget_exceeded` with type `insufficient_quota`. Durable rollup in `usage_daily`. | `gateway/limits.py`, `workers/trace_worker.py` |
 | **M4 Semantic cache** | Exact tier (Redis) plus semantic tier (pgvector HNSW, multilingual MiniLM). Per-team isolation, team-level threshold and TTL. Correctness guards, hedged lookup, purge on negative feedback. Hit-rate in the dashboard, Prometheus and MCP. | `gateway/cache.py`, `common/textnorm.py` |
-| **M5 Guardrails** | PII redaction (phone, email, Aadhaar, PAN, UPI, card; **Hindi/Devanagari digits and spelled-out numbers in EN/HI/Hinglish**) before the provider, reversible per request, and redacted again in logs and traces. Blocked topics in three tiers (keyword, then embedding similarity, then an LLM classifier for the grey zone). JSON-schema validation with **one automatic repair retry**, plus tool-argument validation. | `common/pii.py`, `gateway/guardrails/` |
+| **M5 Guardrails** | PII redaction (phone, email, Aadhaar, PAN, UPI, card, bank IFSC code; **Hindi/Devanagari digits and spelled-out numbers in EN/HI/Hinglish**) before the provider, reversible per request, and redacted again in logs and traces. Blocked topics in three tiers (keyword, then embedding similarity, then an LLM classifier for the grey zone). JSON-schema validation with **one automatic repair retry**, plus tool-argument validation. | `common/pii.py`, `gateway/guardrails/` |
 | **M6 Prompts and evals** | Versioned Jinja prompts with variables and default params. Labels (`production`, `staging`, …). Promotion is instant via pub/sub, with history kept. Datasets, and eval runs over a prompt version × model matrix measuring accuracy, p50/p95 latency and ₹ cost. | `gateway/prompts.py`, `control/registry.py`, `workers/jobs_worker.py` |
 | **M7 Observability** | One trace per request: route, strategy, every attempt, provider, tokens, ₹, latency, TTFT, **gateway overhead and per-stage spans**, cache result, fallback, PII counts, prompt version, A/B variant, schema status. Async via Redis Streams to ClickHouse. Dashboard shows p50/p95, error rate, spend by team and model, and cache hit rate. Grafana board from Prometheus. | `gateway/tracing.py`, `control/analytics.py`, `admin-ui/`, `deploy/grafana/` |
 | **M8 Reference agent** | Refund agent with 5 tools over a SQLite mock orders DB. Policy is enforced in code; the agent replies in Hindi or English. Every LLM call goes through the gateway with a session id, so its traces are visible in the UI. | `agent/` |
@@ -394,8 +394,8 @@ replica serves the new version on the next request, with no deploy. The label hi
 
 ## Testing and CI
 
-* `pytest` runs **74 unit tests**:
-  * PII, including Hindi.
+* `pytest` runs **75 unit tests**:
+  * PII, including Hindi and bank IFSC codes.
   * Schema validation and repair, chaos parsing, and cache guards.
   * Routing strategies, A/B stickiness and shadow sampling.
   * Executor fallback, retries, timeouts, breaker gating and the stream failover boundary.
@@ -449,8 +449,8 @@ admin-ui/  deploy/  migrations/  loadtest/  scripts/  tests/  docs/
 ## AI usage log
 
 I made this project together with an AI coding agent, **GitHub Copilot CLI (Claude models)**. To be open about it: the AI
-wrote most of the code, the tests and the docs. My part was deciding what to build, trying it out like a user would, and
-getting it live.
+wrote most of the code, the tests and the docs. My part was deciding what to build, trying it out like a user would, writing
+one small feature by hand, and getting it live.
 
 **What I did**
 
@@ -459,12 +459,15 @@ getting it live.
 * Decided how evaluators should meet the project: the real admin pages, open without a login, instead of a separate demo page.
 * Asked whether a brand-new server would have anything to show. It didn't. That question led to the sample traffic, the
   automatic reset, and a fix for the refund agent, which stopped giving refunds after a day.
+* Wrote the bank IFSC code redaction and its test by hand (`common/pii.py`, `tests/test_pii.py`, commit `32d4108`), with
+  the AI guiding me step by step. Its review found that my pattern missed codes typed in small letters, so I added a check
+  for that, watched it fail, and fixed the pattern.
 * Got it live: created the provider keys and the Google Cloud server, installed the platform on it and reserved its address.
 
 **What the AI did**
 
 * Proposed the architecture and wrote the gateway, control plane, workers, refund agent, MCP server and admin UI.
-* Wrote and ran the unit tests, the smoke test and the load test, and fixed what they found.
+* Wrote the other unit tests, the smoke test and the load test, ran them, and fixed what they found.
 * Wrote the Docker setup, the server script and the documentation.
 
 **Where the AI got it wrong**
