@@ -4,6 +4,9 @@ Run: ``uvicorn tomato.agent.main:app --port 8002`` (served under /agent/ behind 
 """
 from __future__ import annotations
 
+import asyncio
+import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,6 +23,28 @@ from tomato.common.config import ROOT, get_settings
 from tomato.common.pii import setup_logging
 
 UI = Path(__file__).with_name("ui.html")
+IDLE_RESET_S = 30 * 60
+log = logging.getLogger("tomato.agent")
+
+
+def reset_if_idle(db: OrdersDB, agent: RefundAgent, now: float) -> bool:
+    """Start the mock orders afresh after 30 idle minutes. Order times are relative to the last reset, so otherwise a
+    long-running agent ends up with only old orders (no refund possible) and earlier visitors' refunds."""
+    last_used = max([db.seeded_at, *(s.updated for s in agent.sessions.values())])
+    if now - last_used < IDLE_RESET_S:
+        return False
+    db.reset()
+    agent.sessions.clear()
+    return True
+
+
+async def _idle_reset_loop(db: OrdersDB, agent: RefundAgent) -> None:
+    while True:
+        await asyncio.sleep(60)
+        try:
+            reset_if_idle(db, agent, time.time())
+        except Exception as e:
+            log.warning("idle reset failed: %s", e)
 
 
 @asynccontextmanager
@@ -28,7 +53,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     db = OrdersDB(s.agent_db_path or str(ROOT / "data" / "orders.db"))
     app.state.db = db
     app.state.agent = RefundAgent(Toolbox(db))
+    idle_reset = asyncio.create_task(_idle_reset_loop(db, app.state.agent))
     yield
+    idle_reset.cancel()
 
 
 setup_logging(get_settings().log_level)

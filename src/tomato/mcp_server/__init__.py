@@ -3,6 +3,7 @@
 stdio (Claude Desktop / Copilot CLI / VS Code):  python -m tomato.mcp_server
 streamable HTTP (behind Caddy at /mcp):           python -m tomato.mcp_server --http --port 8003
 The HTTP transport requires ``Authorization: Bearer <ADMIN_TOKEN>``. All tools are read-only.
+No token is needed when ADMIN_AUTH_DISABLED=true, which opens the admin API as well.
 """
 from __future__ import annotations
 
@@ -210,7 +211,7 @@ def http_app() -> Any:
     inner = mcp.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, host="0.0.0.0")
 
     async def app(scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["type"] == "http" and scope["path"].startswith("/mcp"):
+        if scope["type"] == "http" and scope["path"].startswith("/mcp") and not s.admin_auth_disabled:
             headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
             auth = headers.get("authorization", "")
             token = auth[7:] if auth.lower().startswith("bearer ") else headers.get("x-admin-token", "")

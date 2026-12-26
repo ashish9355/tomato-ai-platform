@@ -1,11 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { TOKEN_KEY, UNAUTHORIZED_EVENT, clearToken, getToken, setToken } from './api'
+import { TOKEN_KEY, UNAUTHORIZED_EVENT, api, clearToken, getToken, setToken } from './api'
 import { toast } from './lib/stores'
 
 interface AuthState {
   token: string | null
+  /** null while the control plane is being asked. */
+  loginRequired: boolean | null
   login: (token: string) => void
   logout: () => void
 }
@@ -14,7 +16,19 @@ const AuthContext = createContext<AuthState | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setTokenState] = useState<string | null>(() => getToken())
+  const [loginRequired, setLoginRequired] = useState<boolean | null>(null)
   const qc = useQueryClient()
+
+  useEffect(() => {
+    let active = true
+    api
+      .authMode()
+      .then((m) => active && setLoginRequired(m.login_required))
+      .catch(() => active && setLoginRequired(true))
+    return () => {
+      active = false
+    }
+  }, [])
 
   const login = useCallback((t: string) => {
     setToken(t)
@@ -44,7 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [logout])
 
-  const value = useMemo(() => ({ token, login, logout }), [token, login, logout])
+  const value = useMemo(() => ({ token, loginRequired, login, logout }), [token, loginRequired, login, logout])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 

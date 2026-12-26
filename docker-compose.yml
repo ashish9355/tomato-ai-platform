@@ -113,6 +113,21 @@ services:
     depends_on:
       control-plane: { condition: service_started }
 
+  # Evaluation servers only (docker compose --profile sample up -d): keeps the dashboards filled with real requests.
+  sample-traffic:
+    <<: *app
+    profiles: ["sample"]
+    init: true
+    command: ["python", "-m", "tomato.workers.sample_traffic"]
+    environment:
+      <<: *app-env
+      AGENT_URL: http://refund-agent:8002
+    depends_on:
+      gateway: { condition: service_healthy }
+      control-plane: { condition: service_started }
+      trace-worker: { condition: service_started }
+      refund-agent: { condition: service_started }
+
   web:
     build:
       context: .

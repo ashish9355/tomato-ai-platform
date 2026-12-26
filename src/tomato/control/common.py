@@ -31,6 +31,8 @@ def st(request: Request) -> CPState:
 
 
 async def require_admin(x_admin_token: str | None = Header(None), authorization: str | None = Header(None)) -> str:
+    if get_settings().admin_auth_disabled:
+        return "admin"
     token = x_admin_token
     if not token and authorization and authorization.lower().startswith("bearer "):
         token = authorization[7:].strip()

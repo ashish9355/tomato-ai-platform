@@ -40,6 +40,8 @@ class Settings(BaseSettings):
 
     # Admin / internal
     admin_token: str = "change-me-admin-token"
+    # Opens the admin UI and control-plane API to anyone with the URL. Evaluation deployments with dummy data only.
+    admin_auth_disabled: bool = False
     platform_api_key: str = "tk-platform-internal-change-me"
     refund_agent_api_key: str = "tk-refund-agent-demo-change-me"
     agent_db_path: str = ""
@@ -47,6 +49,7 @@ class Settings(BaseSettings):
     seed_demo: bool = True
     gateway_url: str = "http://127.0.0.1:8000"
     control_plane_url: str = "http://127.0.0.1:8001"
+    agent_url: str = "http://127.0.0.1:8002"
 
     # Resilience
     request_deadline_s: float = 90.0

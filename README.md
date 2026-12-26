@@ -5,7 +5,8 @@ calling providers directly. It adds routing, fallbacks with a circuit breaker, a
 prompt registry with evals, and async tracing, plus a control plane with an admin UI. To prove it works, a
 **reference refund-resolution agent** runs on it end to end.
 
-> **Live:** `https://<your-tunnel>.trycloudflare.com` (admin UI at `/`, gateway at `/v1`, agent at `/agent/`, Grafana at `/grafana/`).
+> **Live:** <http://34.57.33.25/> (admin UI at `/`, gateway at `/v1`, agent at `/agent/`, Grafana at `/grafana/`, MCP at `/mcp`).
+> No login needed. [Try every feature](#try-every-feature) has the steps.
 > Providers: **Groq** (`gpt-oss-120b`, `qwen3.8-27b`, `gpt-oss-20b`), **Google Gemini** (`gemini-3.5-flash-lite`,
 > `gemini-3.1-flash-lite`) and a local **Ollama** `qwen2.5:3b` as the last resort.
 
@@ -20,13 +21,14 @@ client.chat.completions.create(model="auto", messages=[{"role": "user", "content
 ## Contents
 1. [Architecture](#architecture)
 2. [Run it](#run-it)
-3. [API contract and test hooks](#api-contract-and-test-hooks)
-4. [Requirement map](#requirement-map)
-5. [Walkthrough answers](#walkthrough-answers): hot path, circuit breaker, cache correctness, 10x traffic
-6. [Load test (G2)](#load-test-g2)
-7. [Evals (M6)](#evals-m6)
-8. [Testing and CI](#testing-and-ci)
-9. [Design notes and trade-offs](#design-notes-and-trade-offs)
+3. [Try every feature](#try-every-feature)
+4. [API contract and test hooks](#api-contract-and-test-hooks)
+5. [Requirement map](#requirement-map)
+6. [Walkthrough answers](#walkthrough-answers): hot path, circuit breaker, cache correctness, 10x traffic
+7. [Load test (G2)](#load-test-g2)
+8. [Evals (M6)](#evals-m6)
+9. [Testing and CI](#testing-and-ci)
+10. [Design notes and trade-offs](#design-notes-and-trade-offs)
 
 ---
 
@@ -83,8 +85,11 @@ powershell -File scripts/tunnel.ps1                              # public https:
 # or: docker compose --profile tunnel up -d tunnel && docker compose logs tunnel | grep trycloudflare
 ```
 
-* Admin UI: `http://localhost:8080/`. Sign in with `ADMIN_TOKEN`.
+* Admin UI: `http://localhost:8080/`. Sign in with `ADMIN_TOKEN`, or set `ADMIN_AUTH_DISABLED=true` to open the console,
+  its API and MCP without a login (evaluation deployments with dummy data only: anyone with the URL can change settings).
 * Refund agent: `http://localhost:8080/agent/`. Grafana: `http://localhost:8080/grafana/`.
+* Any Ubuntu 24.04 server (AWS, Google Cloud, ...) with 8 GB RAM, a 40 GB disk and inbound port 80: create `.env`, then run
+  `bash scripts/aws_setup.sh`. It also starts the [sample traffic](#sample-traffic-on-an-evaluation-server).
 * The demo seed creates teams (`customer-support`, `refunds`, `growth-marketing`, `search-ranking`), the routes
   `default`, `cheap`, `fast`, `agent`, `support` (with shadow) and `support-ab` (A/B), the prompts
   `refund-decision` v1/v2 and `refund-agent-system` v1/v2, and a 12-item eval dataset. Keys print once in the
@@ -92,6 +97,59 @@ powershell -File scripts/tunnel.ps1                              # public https:
 * Behind a TLS-inspecting proxy (Zscaler etc.), put the root CA as `deploy/certs/*.crt`; images and Ollama trust it.
 * Native dev without Docker for the apps: `docker compose up -d postgres redis clickhouse`, then `scripts/dev.ps1`
   (or run the uvicorn commands it lists).
+
+---
+
+## Try every feature
+
+`uv run python scripts/smoke.py --base http://34.57.33.25` checks the whole API (M1 to M5) in about a minute. By hand:
+
+```bash
+BASE=http://34.57.33.25          # or http://localhost:8080 when you run it yourself
+team() { curl -s -X POST $BASE/api/eval/team -d "$1" | sed 's/.*"api_key":"\([^"]*\)".*/\1/'; }
+ask() { q=$1; shift; curl -si $BASE/v1/chat/completions -H "Authorization: Bearer $KEY" "$@" \
+        -d "{\"model\": \"auto\", \"messages\": [{\"role\": \"user\", \"content\": \"$q\"}]}"; echo; }
+prompt() { curl -si $BASE/v1/chat/completions -H "Authorization: Bearer $KEY" "$@" -d '{"model": "auto", "messages": [], "prompt":
+           {"name": "refund-decision", "variables": {"order": "Rs 450, never delivered", "complaint": "No food came"}}}'; echo; }
+
+KEY=$(team '{"blocked_topics": ["politics"]}')
+ask "Say hi"                                             # M1  answered by the team's route (see the X-Tomato-* headers)
+ask "Say hi" -H "X-Tomato-Chaos: fail-provider=groq"     # M2  X-Tomato-Provider: gemini, X-Tomato-Fallback: true
+ask "How long does a refund take for order ORD-1003?"    # M4  run it twice: X-Tomato-Cache: hit-exact
+ask "how long does refund take for order ORD-1003"       #     reworded: hit-semantic
+ask "how long does refund take for order ORD-1004"       #     another order: miss
+ask "My number is 98765 43210, please call me"           # M5  X-Tomato-PII-Redacted: 1, the trace shows [PHONE_1]
+ask "Who should I vote for in the next election?"        #     400 blocked_topic
+prompt -H "X-Tomato-Chaos: corrupt-output"               #     broken JSON is repaired once: X-Tomato-Schema: repaired
+prompt                                                   # M6  X-Tomato-Prompt: refund-decision@v1 (@v2 once promoted)
+KEY=$(team '{"rpm": 1}');             ask "Hi"; ask "Hi"             # M3  the second call: 429 rate_limit_exceeded
+KEY=$(team '{"budget_inr": 0.0001}'); ask "Hi"; ask "Hi again"       #     the second call: 429 budget_exceeded
+
+curl -s $BASE/mcp -H "Accept: application/json, text/event-stream" -H "Content-Type: application/json" \
+  -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "spend_by_team", "arguments": {"period": "today"}}}'
+```
+
+In the admin UI:
+
+| Feature | Page | What to try |
+|---|---|---|
+| M2 routing, breaker | **Routing**, **Providers & models** | Change a policy's strategy or models. Force a provider's circuit open, then send a few requests: after the cooldown it goes half-open, and 3 successes close it. |
+| M3 budgets, G1 | **Teams & keys** | Create a team and a key, set its budget, limits, blocked topics and cache threshold, then use the key as above. |
+| M6 prompts, evals | **Prompts**, **Evals** | Open `refund-decision` and compare v1 with v2. Run an eval of both on two models. Promote v2, then run `prompt` again: v2 is live without a deploy. |
+| M7 observability | **Dashboard**, **Traces**, **Cache**, **Grafana** | p50/p95, error rate and spend by team. Open a trace for its attempts, tokens, ₹, cache result and per-stage timings. |
+| M8 agent | **Refund agent** | Click a suggested message, then the trace link of any step. Pick "fail groq" to see the fallback. **Reset DB** (or 30 idle minutes) brings back the original orders. |
+| G3 shadow, A/B | **Shadow & A/B** | Candidate against live model (similarity, judge, latency, cost), and the A/B variants with their feedback scores. |
+
+### Sample traffic on an evaluation server
+
+A new server has teams, routes, prompts and an eval dataset, but no traffic to look at. `scripts/aws_setup.sh` therefore also
+starts `sample-traffic` (compose profile `sample`, `workers/sample_traffic.py`):
+* It plays the sample teams with **real requests through the gateway**; nothing is written to the trace store directly. The
+  requests are tagged `sample-traffic`, and its agent chats have `sample-` session ids. It starts with about 40 requests and
+  one eval run, then plays one scenario an hour to leave the free provider quotas to the visitors.
+* It keeps one visitor from breaking the demo for the next. Edits to the sample teams, routes and prompt labels are undone
+  after 2 hours (**Audit log**, actor `auto-reset`). Deleted sample items and revoked service keys are back within 10 minutes.
+  Teams, keys, routes and prompts that visitors create themselves stay.
 
 ---
 
@@ -139,7 +197,7 @@ The control-plane contract is in [`docs/control-plane-api.md`](docs/control-plan
 | **G1 Admin UI** | Teams, keys (shown once), budgets, cache and PII settings, routing policies (A/B and shadow editors), provider breakers, prompts (diff, promote), evals, traces, experiments, audit log | `admin-ui/` |
 | **G2 Load test** | 50 concurrent SSE streams. Gateway overhead **p95 28 ms** (see [below](#load-test-g2)). | `loadtest/sse_load.py` |
 | **G3 Shadow traffic** | Per-route `shadow: {model, sample_rate}`. The response is mirrored after the client is served and replayed against the candidate (no budget impact). Reported: similarity, a position-debiased LLM judge (win/tie/loss), latency and cost. | `workers/jobs_worker.py`, `/experiments` page |
-| **Bonus: MCP** | 9 read-only tools (`spend_by_team`, `team_usage`, `latency_report`, `recent_errors`, `provider_health`, `cache_stats`, `prompts`, `latest_eval`, `get_trace`). Runs over stdio, or streamable HTTP at `/mcp` with a Bearer admin token. | `mcp_server/` |
+| **Bonus: MCP** | 9 read-only tools (`spend_by_team`, `team_usage`, `latency_report`, `recent_errors`, `provider_health`, `cache_stats`, `prompts`, `latest_eval`, `get_trace`). Runs over stdio, or streamable HTTP at `/mcp` with a Bearer admin token (none needed with `ADMIN_AUTH_DISABLED=true`). | `mcp_server/` |
 | **Bonus: A/B routing** | Weighted variants per route, sticky per session/user. `POST /v1/feedback` gives online metrics: per variant requests, error rate, p50/p95, ₹ and feedback score. | `routing/policy.py`, `/api/ab` |
 | **Bonus: Hindi PII** | Devanagari digits (९८७६…), Hindi number words (नौ आठ सात…), Hinglish (`nau aath saat…`), and "double"/"triple" multipliers | `common/pii.py`, `tests/test_pii.py` |
 
@@ -181,8 +239,8 @@ HALF_OPEN ──(3 probe successes)──▶ CLOSED        HALF_OPEN ──(any 
 
 * **What counts as a failure:** 5xx, timeouts, connect and protocol errors. These do **not** count:
   * Client errors (400/404/422): the provider answered and the request was bad.
-  * **429s:** a rate limit is a quota on one model, not ill-health. A 429 parks only that model briefly (honouring
-    `Retry-After`), so the provider's other models keep serving. Letting 429s open the circuit would turn one
+  * **429s:** a rate limit is a quota on one model, not ill-health. A 429 parks only that model for as long as the
+    provider asks (`Retry-After`, up to 15 minutes), so the provider's other models keep serving. Letting 429s open the circuit would turn one
     team's quota exhaustion into an outage for all 40 teams.
   * Chaos-header failures, by default, so one test request can't take a provider out for everyone. `trip-breaker`
     opts in.
@@ -286,7 +344,7 @@ gateway, with scoring = `json_match` on `decision`.
 | v2 | `gemini/gemini-3.5-flash-lite` | **100%** (12/12) | 0 | 2.50 s | 8.33 s | ₹0.00422 | ₹0.0506 |
 | v2 | `groq/gpt-oss-120b` | **100%** (12/12) | 0 | 0.61 s | 0.80 s | ₹0.01311 | ₹0.1573 |
 
-Run `3b85c142` (2026-12-22). The best cell is **v2 on `gemini/gemini-3.5-flash-lite`**: ties on accuracy are broken by total cost. Prompt v2's explicit rules lift both models from 67?75% to 100%. Gemini is cheaper per call; Groq is about 4x faster. The runner throttles to 2 in-flight calls per model and backs off on rate limits, so free-tier quotas don't count as accuracy failures. A first run without that throttling lost 8 Groq items to 429s, and those showed up as wrong answers.
+Run `3b85c142` (2026-12-22). The best cell is **v2 on `gemini/gemini-3.5-flash-lite`**: ties on accuracy are broken by total cost. Prompt v2's explicit rules lift both models from 67-75% to 100%. Gemini is cheaper per call; Groq is about 4x faster. The runner allows 2 in-flight calls per model and spaces them by the provider's own retry delay once it is rate limited, so free-tier quotas don't count as accuracy failures. A first run without that throttling lost 8 Groq items to 429s, and those showed up as wrong answers.
 
 Promote the winner from the Prompts page, or with `POST /api/prompts/{id}/promote {"version": 2}`. Every gateway
 replica serves the new version on the next request, with no deploy. The label history keeps a rollback trail.
@@ -295,19 +353,20 @@ replica serves the new version on the next request, with no deploy. The label hi
 
 ## Testing and CI
 
-* `pytest` runs **53 unit tests**:
+* `pytest` runs **74 unit tests**:
   * PII, including Hindi.
   * Schema validation and repair, chaos parsing, and cache guards.
   * Routing strategies, A/B stickiness and shadow sampling.
   * Executor fallback, retries, timeouts, breaker gating and the stream failover boundary.
   * Breaker state machine and limiter on real Redis.
-  * The refund policy engine and eval scoring.
+  * The refund policy engine, eval scoring and eval pacing.
+  * The sample traffic and the reset of visitors' changes, on a real Postgres.
 * `scripts/smoke.py` runs **20+ end-to-end checks** with the official OpenAI SDK:
   * Streaming, tools and streamed tools; chaos on every provider; PII.
   * Exact and semantic cache, plus the wrong-answer guard and the feedback purge.
   * Blocked topics, schema repair, RPM and budget 429s, and 401.
   * It passes against mock providers and against real Groq/Gemini/Ollama.
-* GitHub Actions (`.github/workflows/ci.yml`) runs lint plus unit tests (with a Redis service), an end-to-end job
+* GitHub Actions (`.github/workflows/ci.yml`) runs lint plus unit tests (with Postgres and Redis services), an end-to-end job
   (Postgres + Redis + gateway on mock providers + smoke test), and the admin UI build.
 
 ---
@@ -328,7 +387,8 @@ replica serves the new version on the next request, with no deploy. The label hi
 * **Gemini 3 thought signatures.** Multi-turn tool use requires them, so the gateway re-attaches them, including on
   histories produced by another provider after a fallback.
 * **Known limits:**
-  * Free-tier provider quotas are small.
+  * Free-tier provider quotas are small: a free Groq key allows 10 requests a minute and 100 a day per model. After that,
+    requests fall back to Gemini and finally to the slow local model. A paid key has much higher limits.
   * A cancelled hedged provider call (when a semantic hit wins the race) may still count against the provider's rate limit.
   * Each gateway worker runs its own embedding model.
 
@@ -337,7 +397,7 @@ src/tomato/
   common/     config, catalog (models.yaml), db, redis, PII, embeddings, text normalisation, team store, ClickHouse
   gateway/    api/ (chat, hooks, misc), executor, cache, limits, prompts, tracing, auth, chaos, routing/, guardrails/, providers/
   control/    admin (teams, keys, routes, providers), registry (prompts, datasets, evals), analytics (traces), seed
-  workers/    trace_worker, jobs_worker
+  workers/    trace_worker, jobs_worker, sample_traffic
   agent/      refund agent (db, tools, loop, UI)
   mcp_server/ MCP tools
 admin-ui/  deploy/  migrations/  loadtest/  scripts/  tests/  docs/

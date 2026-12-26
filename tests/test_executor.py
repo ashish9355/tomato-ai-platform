@@ -110,6 +110,14 @@ async def test_429_with_long_retry_after_moves_on_immediately(catalog):
     assert ("alpha", False) not in br.records  # 429 is quota, not ill-health: never trips the breaker
 
 
+async def test_429_everywhere_tells_the_client_when_the_first_model_is_free_again(catalog):
+    ex = setup(catalog, {"alpha": Scripted("alpha", [err("alpha", 429, retry_after=30)]),
+                         "beta": Scripted("beta", [err("beta", 429, retry_after=7)])})
+    with pytest.raises(GatewayError) as e:
+        await ex.run(cands(catalog, "alpha/big", "beta/mid"), {"messages": []}, ctx())
+    assert e.value.code == "upstream_rate_limited" and e.value.headers["Retry-After"] == "7"
+
+
 async def test_timeout_is_not_retried_on_the_same_model(catalog):
     a = Scripted("alpha", [err("alpha", None, "timeout")])
     ex = setup(catalog, {"alpha": a, "beta": Scripted("beta")})

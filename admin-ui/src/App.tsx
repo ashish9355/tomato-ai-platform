@@ -23,9 +23,10 @@ const CachePage = lazy(() => import('./pages/Cache'))
 const Audit = lazy(() => import('./pages/Audit'))
 
 function RequireAuth({ children }: { children: ReactNode }) {
-  const { token } = useAuth()
+  const { token, loginRequired } = useAuth()
   const location = useLocation()
-  if (!token) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
+  if (loginRequired === null) return <PageFallback />
+  if (loginRequired && !token) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
   return <>{children}</>
 }
 

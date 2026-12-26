@@ -7,7 +7,7 @@ import { useAuth } from '../auth'
 import { Spinner } from '../components/ui'
 
 export default function Login() {
-  const { token, login } = useAuth()
+  const { token, loginRequired, login } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const from = (location.state as { from?: string } | null)?.from ?? '/'
@@ -15,7 +15,8 @@ export default function Login() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  if (token) return <Navigate to={from} replace />
+  if (loginRequired === null) return null
+  if (token || !loginRequired) return <Navigate to={from} replace />
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()

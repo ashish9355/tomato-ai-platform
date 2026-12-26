@@ -1,4 +1,5 @@
 import os
+import uuid
 
 # Deterministic, offline settings for unit tests (env vars take precedence over .env).
 os.environ.setdefault("EMBEDDING_BACKEND", "hash")
@@ -7,11 +8,15 @@ os.environ.setdefault("OLLAMA_ENABLED", "false")
 os.environ.setdefault("GROQ_API_KEY", "")
 os.environ.setdefault("GEMINI_API_KEY", "")
 os.environ.setdefault("TEST_REDIS_URL", "redis://127.0.0.1:6379/15")
+os.environ.setdefault("TEST_DATABASE_URL", "postgresql://tomato:tomato@127.0.0.1:5432/postgres")
 
+import asyncpg  # noqa: E402
 import pytest  # noqa: E402
 import redis.asyncio as aioredis  # noqa: E402
 
 from tomato.common.catalog import Catalog  # noqa: E402
+from tomato.common.config import get_settings  # noqa: E402
+from tomato.common.db import create_pool, migrate  # noqa: E402
 
 CATALOG_DATA = {
     "usd_inr": 85.0,
@@ -48,3 +53,22 @@ async def redis():
     yield r
     await r.flushdb()
     await r.aclose()
+
+
+@pytest.fixture
+async def pg_pool(monkeypatch):
+    """Pool on a throw-away, fully migrated database."""
+    url = os.environ["TEST_DATABASE_URL"]
+    try:
+        server = await asyncpg.connect(url, timeout=3)
+    except (OSError, TimeoutError, asyncpg.PostgresError):
+        pytest.skip("postgres not available")
+    name = f"tomato_test_{uuid.uuid4().hex[:8]}"
+    await server.execute(f"CREATE DATABASE {name}")
+    monkeypatch.setattr(get_settings(), "database_url", f"{url.rsplit('/', 1)[0]}/{name}")
+    pool = await create_pool(min_size=1, max_size=4)
+    await migrate(pool)
+    yield pool
+    await pool.close()
+    await server.execute(f"DROP DATABASE {name}")
+    await server.close()

@@ -1,6 +1,7 @@
 # Control plane API contract (served by `tomato.control.main` on :8001, mounted at `/api` behind Caddy)
 
-Auth: every endpoint requires header `X-Admin-Token: <token>` (401 otherwise). Errors: `{"error": {"message", "type", "code"}}`.
+Auth: every endpoint except `/api/health` and `/api/auth-mode` requires header `X-Admin-Token: <token>` (401 otherwise), unless the
+server runs with `ADMIN_AUTH_DISABLED=true` (evaluation servers with dummy data). Errors: `{"error": {"message", "type", "code"}}`.
 Money is INR (floats). Timestamps are ISO-8601 strings (UTC). IDs are UUID strings unless noted.
 
 ## Dashboard
@@ -57,5 +58,6 @@ Money is INR (floats). Timestamps are ISO-8601 strings (UTC). IDs are UUID strin
 - `GET /api/shadow?hours=168` → `{"summary": [{route, primary_model, candidate_model, n, avg_similarity, candidate_wins, primary_wins, ties, candidate_errors, primary_p50_ms, candidate_p50_ms, primary_cost_inr, candidate_cost_inr}], "recent": [{id, created_at, route, primary_model, candidate_model, similarity, judge, primary_latency_ms, candidate_latency_ms, primary_cost_inr, candidate_cost_inr, candidate_error, trace_id}]}`
 - `GET /api/ab?hours=168` → `[{route, ab_variant, model, requests, errors, error_rate, p50_ms, p95_ms, avg_cost_inr, feedback_n, feedback_avg}]`
 - `GET /api/cache?hours=24` → `{"by_team": [{team_name, lookups, hits_exact, hits_semantic, hit_rate}], "entries": n}`
-- `GET /api/audit?limit=100` → `[{id, actor, action, target, details, at}]`
+- `GET /api/audit?limit=100` → `[{id, actor, action, target, details, at}]` (actor `admin`, or `auto-reset` when the sample service undid an old edit)
 - `GET /api/health` (no auth) → `{"status": "ok"}`
+- `GET /api/auth-mode` (no auth) → `{"login_required": true|false}` (the admin UI skips its login page when false)

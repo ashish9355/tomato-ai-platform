@@ -1,5 +1,6 @@
-"""Mock Tomato orders database (SQLite) for the reference refund agent. Re-seeded on every start so the
-time-relative policy rules ("within 2 hours of delivery", "24 hours later") always have live examples."""
+"""Mock Tomato orders database (SQLite) for the reference refund agent. Re-seeded on every start and whenever the agent
+has been idle, so the time-relative policy rules ("within 2 hours of delivery", "24 hours later") always have live
+examples."""
 from __future__ import annotations
 
 import json
@@ -85,6 +86,7 @@ class OrdersDB:
                 c.execute("INSERT INTO refunds VALUES (?,?,?,?,?,?,?)",
                           (f"RF-H{i}", f"ORD-09{i}", 150.0, "historic", "R6", (now - timedelta(days=5 + i)).isoformat(), "history"))
             c.commit()
+        self.seeded_at = now.timestamp()
 
     def query(self, sql: str, args: tuple = ()) -> list[dict[str, Any]]:
         with _lock:

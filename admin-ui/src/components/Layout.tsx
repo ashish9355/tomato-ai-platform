@@ -65,7 +65,7 @@ const EXTERNAL = [
 ]
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const { logout } = useAuth()
+  const { logout, loginRequired } = useAuth()
   return (
     <div className="flex h-full flex-col bg-slate-950 text-slate-300">
       <div className="flex items-center gap-2.5 px-5 py-5">
@@ -129,14 +129,16 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           ))}
         </div>
       </nav>
-      <div className="border-t border-white/5 p-3">
-        <button
-          onClick={logout}
-          className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-slate-400 hover:bg-white/5 hover:text-white"
-        >
-          <LogOut className="h-4 w-4" /> Log out
-        </button>
-      </div>
+      {loginRequired && (
+        <div className="border-t border-white/5 p-3">
+          <button
+            onClick={logout}
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-slate-400 hover:bg-white/5 hover:text-white"
+          >
+            <LogOut className="h-4 w-4" /> Log out
+          </button>
+        </div>
+      )}
     </div>
   )
 }

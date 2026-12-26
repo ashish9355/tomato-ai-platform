@@ -74,6 +74,10 @@ def create_app() -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/api/auth-mode")
+    async def auth_mode() -> dict[str, bool]:
+        return {"login_required": not get_settings().admin_auth_disabled}
+
     app.include_router(admin.router)
     app.include_router(registry.router)
     app.include_router(analytics.router)

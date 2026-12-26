@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import random
 import time
 from collections.abc import AsyncIterator, Callable
@@ -34,6 +35,7 @@ from tomato.gateway.routing.breaker import CircuitBreaker
 from tomato.gateway.routing.latency import LatencyTracker
 
 log = logging.getLogger("tomato.executor")
+MAX_COOLDOWN_S = 900.0  # a used-up daily quota of 100 requests frees one every 864 s, and Groq asks us to wait that long
 
 BodyTransform = Callable[[ModelSpec, dict[str, Any]], dict[str, Any]]
 
@@ -139,7 +141,7 @@ class Executor:
         if e.kind == "timeout":
             self.latency.observe(model.id, "total", ms)
         if e.status == 429:
-            pause = min(max(e.retry_after or self.s.rate_limit_cooldown_s, 0.5), 60.0)
+            pause = min(max(e.retry_after or self.s.rate_limit_cooldown_s, 0.5), MAX_COOLDOWN_S)
             self.cooldown_until[model.id] = time.monotonic() + pause
         if e.provider_wide:
             ctx.dead_providers.add(model.provider)
@@ -318,8 +320,10 @@ class Executor:
             return GatewayError(e.status or 400, f"Upstream provider rejected the request: {e.message}",
                                 "invalid_request_error", "upstream_bad_request", extra={"attempts": attempts})
         if errs and all(a.status == 429 for a in errs):
-            return GatewayError(429, "All upstream providers are rate limiting this request. Retry shortly.",
-                                "rate_limit_error", "upstream_rate_limited", headers={"Retry-After": "2"},
+            first_free = min(self.cooldown_until.get(a.model, 0.0) for a in errs)
+            wait = max(1, math.ceil(first_free - time.monotonic()))
+            return GatewayError(429, f"All upstream providers are rate limiting this request. Retry after {wait}s.",
+                                "rate_limit_error", "upstream_rate_limited", headers={"Retry-After": str(wait)},
                                 extra={"attempts": attempts})
         if errs and all(a.kind == "timeout" for a in errs):
             return GatewayError(504, "All upstream providers timed out.", "server_error", "upstream_timeout",

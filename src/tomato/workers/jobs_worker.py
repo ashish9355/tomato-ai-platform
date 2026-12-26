@@ -103,6 +103,27 @@ def summarize(results: list[dict[str, Any]]) -> dict[str, Any]:
     return {"cells": out, "best": best}
 
 
+class Pace:
+    """Spacing between calls to one model: none until the provider rate limits us, then its own retry delay. Without it
+    an eval on a free-tier model keeps running into the limit and fills the dashboard with errors."""
+
+    MAX_GAP_S = 15.0
+
+    def __init__(self) -> None:
+        self.gap = 0.0
+        self.next_at = 0.0
+
+    async def wait(self) -> None:
+        now = time.monotonic()
+        start = max(now, self.next_at)
+        self.next_at = start + self.gap
+        await asyncio.sleep(start - now)
+
+    def rate_limited(self, retry_after: float) -> None:
+        self.gap = max(self.gap, min(retry_after * 1.1, self.MAX_GAP_S))
+        self.next_at = max(self.next_at, time.monotonic() + self.gap)
+
+
 class JobsWorker:
     def __init__(self, pool: asyncpg.Pool, r: Redis, embedder: Embedder):
         self.s = get_settings()
@@ -115,11 +136,13 @@ class JobsWorker:
     async def close(self) -> None:
         await self.gw.aclose()
 
-    async def _call(self, body: dict[str, Any], headers: dict[str, str], attempts: int = 4,
-                    max_backoff: float = 20.0) -> tuple[httpx.Response | None, float, str | None]:
+    async def _call(self, body: dict[str, Any], headers: dict[str, str], attempts: int = 4, max_backoff: float = 20.0,
+                    pace: Pace | None = None) -> tuple[httpx.Response | None, float, str | None]:
         """POST to the gateway, retrying provider rate limits (free tiers) with backoff."""
         err = None
         for i in range(attempts):
+            if pace:
+                await pace.wait()
             t0 = time.perf_counter()
             try:
                 resp = await self.gw.post("/v1/chat/completions", json=body, headers=headers)
@@ -128,9 +151,14 @@ class JobsWorker:
                 await asyncio.sleep(2 + i * 2)
                 continue
             ms = (time.perf_counter() - t0) * 1000
-            if resp.status_code in (429, 502, 503, 504) and i < attempts - 1:
+            retry_after = float(resp.headers.get("retry-after") or 2)
+            # A longer wait means a used-up daily quota or budget: fail now instead of blocking the queue for hours.
+            if resp.status_code in (429, 502, 503, 504) and i < attempts - 1 and retry_after <= 60:
                 err = resp.text[:300]
-                await asyncio.sleep(min(max_backoff, 2.0 * (2 ** i)) + random.random() * 2)
+                if pace and resp.status_code == 429:
+                    pace.rate_limited(retry_after)
+                else:
+                    await asyncio.sleep(min(max_backoff, 2.0 * (2 ** i)) + random.random() * 2)
                 continue
             return resp, ms, None if resp.status_code == 200 else resp.text[:500]
         return None, 0.0, err
@@ -177,6 +205,7 @@ class JobsWorker:
             # At most 2 in flight per model: free-tier provider quotas are per model, and a rate-limited eval item
             # measures the quota, not the prompt.
             sems = {m: asyncio.Semaphore(2) for m in run["models"]}
+            paces = {m: Pace() for m in run["models"]}
             results: list[dict[str, Any]] = []
 
             async def one(it: asyncpg.Record, version: int, model: str) -> None:
@@ -185,7 +214,7 @@ class JobsWorker:
                             "prompt": {"name": prompt_name, "version": version, "variables": it["variables"]}}
                     headers = {"X-Tomato-No-Fallback": "1", "X-Tomato-Cache": "bypass",
                                "X-Tomato-Tags": f"eval,run:{str(rid)[:8]},v{version}"}
-                    resp, ms, err = await self._call(body, headers, attempts=7, max_backoff=30.0)
+                    resp, ms, err = await self._call(body, headers, attempts=7, max_backoff=30.0, pace=paces[model])
                     output, tin, tout, cost, served, trace = None, 0, 0, 0.0, None, None
                     if resp is not None:
                         trace = resp.headers.get("x-tomato-request-id")

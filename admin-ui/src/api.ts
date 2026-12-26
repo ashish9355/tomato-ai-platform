@@ -767,6 +767,7 @@ export const api = {
 
   // Teams
   teams: (includeEval = false) => get<Team[]>('/teams', { include_eval: includeEval }),
+  authMode: () => get<{ login_required: boolean }>('/auth-mode'),
   validateToken: (token: string) => request<Team[]>('GET', '/teams', { token, query: { include_eval: false } }),
   team: (id: string) => get<TeamDetail>(`/teams/${enc(id)}`),
   createTeam: (body: CreateTeamBody) => post<CreateTeamResponse>('/teams', body),

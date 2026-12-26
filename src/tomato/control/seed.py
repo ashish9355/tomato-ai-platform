@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from datetime import datetime
 from typing import Any
 
 import asyncpg
@@ -15,7 +16,7 @@ from tomato.common.catalog import get_catalog
 from tomato.common.config import get_settings
 from tomato.common.db import create_pool, migrate
 from tomato.common.keys import display_prefix, hash_key
-from tomato.common.teamstore import create_team, ensure_platform_team
+from tomato.common.teamstore import TEAM_MUTABLE, create_team, ensure_platform_team
 
 log = logging.getLogger("tomato.seed")
 ZERO = "00000000-0000-0000-0000-000000000000"
@@ -227,6 +228,57 @@ async def seed(pool: asyncpg.Pool) -> dict[str, str]:
         await _seed_prompts(conn)
         await _seed_dataset(conn)
     return await _seed_teams(pool)
+
+
+async def ensure_key(pool: asyncpg.Pool, team: str, name: str, key: str, rpm: int) -> None:
+    """Make ``key`` an active key of ``team``, even if it was revoked or its team was deleted and re-created."""
+    await pool.execute(
+        "INSERT INTO api_keys (team_id, name, key_prefix, key_hash, rpm_limit) SELECT id, $2, $3, $4, $5 FROM teams WHERE name = $1 "
+        "ON CONFLICT (key_hash) DO UPDATE SET team_id = EXCLUDED.team_id, status = 'active', rpm_limit = EXCLUDED.rpm_limit",
+        team, name, display_prefix(key), hash_key(key), rpm)
+
+
+async def restore(pool: asyncpg.Pool, edited_before: datetime) -> None:
+    """Undo visitors' changes on an open evaluation server, so one visitor can't break the demo for the next.
+
+    Deleted seed items and revoked service keys come back at once. Edits to seeded teams, routes and prompt labels are
+    undone (and audited) once they are older than ``edited_before``. Anything visitors created themselves is left alone.
+    """
+    await seed(pool)
+    s = get_settings()
+    await ensure_key(pool, "platform", "platform", s.platform_api_key, 100_000)
+    await ensure_key(pool, "refunds", "refund-agent", s.refund_agent_api_key, 300)
+    restored: list[tuple[str, str]] = []
+    async with pool.acquire() as conn, conn.transaction():
+        for t in [{"name": "platform", "cache_enabled": False}, *TEAMS]:
+            args: list[Any] = [t["name"], edited_before]
+            sets = []
+            for col in sorted(TEAM_MUTABLE - {"name"}):
+                if col in t:
+                    args.append(t[col])
+                sets.append(f"{col} = ${len(args)}" if col in t else f"{col} = DEFAULT")
+            if await conn.fetchval(f"UPDATE teams SET {', '.join(sets)}, updated_at = created_at WHERE name = $1 "
+                                   "AND updated_at > created_at AND updated_at < $2 RETURNING 1", *args):
+                restored.append(("team.restore", t["name"]))
+        cat = get_catalog()
+        for r in ROUTES:
+            if await conn.fetchval(
+                    "UPDATE routes SET strategy = $3, candidates = $4, config = $5, updated_at = created_at WHERE name = $1 "
+                    "AND team_id IS NULL AND updated_at > created_at AND updated_at < $2 RETURNING 1",
+                    r["name"], edited_before, r["strategy"], [c for c in r["candidates"] if cat.get(c)], r["config"]):
+                restored.append(("route.restore", r["name"]))
+        for p in PROMPTS:
+            for label, version in p["labels"].items():
+                if await conn.fetchval(
+                        "WITH old AS (SELECT l.prompt_id, l.version FROM prompt_labels l JOIN prompts p ON p.id = l.prompt_id "
+                        "WHERE p.team_id IS NULL AND p.name = $1 AND l.label = $2 AND l.version <> $3 AND l.updated_at < $4), "
+                        "upd AS (UPDATE prompt_labels l SET version = $3, updated_at = now() FROM old "
+                        "WHERE l.prompt_id = old.prompt_id AND l.label = $2) "
+                        "INSERT INTO prompt_label_history (prompt_id, label, from_version, to_version, actor) "
+                        "SELECT prompt_id, $2, version, $3, 'auto-reset' FROM old RETURNING 1",
+                        p["name"], label, version, edited_before):
+                    restored.append(("prompt.restore", f"{p['name']}@{label}"))
+        await conn.executemany("INSERT INTO audit_log (actor, action, target) VALUES ('auto-reset', $1, $2)", restored)
 
 
 async def main() -> None:

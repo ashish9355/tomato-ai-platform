@@ -42,7 +42,9 @@ export function num(v: number | null | undefined, maxFrac = 0): string {
 
 export function compact(v: number | null | undefined): string {
   if (!isNum(v)) return '—'
-  return new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(v)
+  // Below 1 (small rupee amounts on chart axes) one decimal would print the same label several times.
+  const digits = Math.abs(v) < 1 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 1 }
+  return new Intl.NumberFormat('en', { notation: 'compact', ...digits }).format(v)
 }
 
 /** Formats a 0..1 ratio as a percentage. */
