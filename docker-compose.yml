@@ -132,6 +132,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.web
+    environment:
+      PUBLIC_IP: ${PUBLIC_IP:-http://no-ip.invalid}
+      DOMAIN: ${DOMAIN:-http://no-domain.invalid}
     ports: ["8080:8080"]
     depends_on: [gateway, control-plane, refund-agent, grafana]
     restart: unless-stopped

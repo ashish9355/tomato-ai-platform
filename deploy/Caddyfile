@@ -1,10 +1,20 @@
 {
-	auto_https off
 	admin off
+	# Ports inside the container; docker-compose.aws.yml publishes them as 80 and 443 on a server.
+	http_port 8080
+	https_port 8443
+	# Plain HTTP keeps answering next to HTTPS, so a certificate problem cannot take the platform down.
+	auto_https disable_redirects
+	# Clients send no server name for https://<ip>/, so this picks the certificate of the IP address.
+	default_sni {$PUBLIC_IP:localhost}
+	servers {
+		protocols h1 h2
+	}
 }
 
-:8080 {
-	encode zstd gzip
+(platform) {
+	# "encode" is set per route, because compression would interfere with streamed (SSE) answers of the gateway, the agent
+	# and the MCP server.
 
 	# Data plane (gateway). /api/eval/* are the grader test hooks and must win over /api/*.
 	@gateway path /v1/* /api/eval/* /healthz /readyz /metrics
@@ -19,6 +29,7 @@
 
 	# Control plane API (admin UI backend)
 	handle /api/* {
+		encode zstd gzip
 		reverse_proxy control-plane:8001
 	}
 
@@ -42,13 +53,37 @@
 
 	# Grafana serves from the /grafana sub path itself
 	handle /grafana* {
+		encode zstd gzip
 		reverse_proxy grafana:3000
 	}
 
 	# Admin UI (SPA)
 	handle {
+		encode zstd gzip
 		root * /srv
 		try_files {path} /index.html
 		file_server
 	}
+}
+
+# Any host name or IP address over plain HTTP
+:8080 {
+	import platform
+}
+
+# HTTPS on the server's IP address, so no domain is needed. Let's Encrypt gives an IP address only 6-day certificates
+# (profile "shortlived") and checks it over port 80. Caddy gets and renews all certificates itself.
+{$PUBLIC_IP:http://no-ip.invalid} {
+	import platform
+	tls {
+		issuer acme {
+			profile shortlived
+			disable_tlsalpn_challenge
+		}
+	}
+}
+
+# HTTPS on the names in DOMAIN, if there are any
+{$DOMAIN:http://no-domain.invalid} {
+	import platform
 }

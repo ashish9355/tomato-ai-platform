@@ -94,8 +94,11 @@ powershell -File scripts/tunnel.ps1                              # public https:
 * Admin UI: `http://localhost:8080/`. Sign in with `ADMIN_TOKEN`, or set `ADMIN_AUTH_DISABLED=true` to open the console,
   its API and MCP without a login (evaluation deployments with dummy data only: anyone with the URL can change settings).
 * Refund agent: `http://localhost:8080/agent/`. Grafana: `http://localhost:8080/grafana/`.
-* Any Ubuntu 24.04 server (AWS, Google Cloud, ...) with 8 GB RAM, a 40 GB disk and inbound port 80: create `.env`, then run
-  `bash scripts/aws_setup.sh`. It also starts the [sample traffic](#sample-traffic-on-an-evaluation-server).
+* Any Ubuntu 24.04 server (AWS, Google Cloud, ...) with 8 GB RAM, a 40 GB disk and inbound ports 80 and 443: create `.env`,
+  then run `bash scripts/aws_setup.sh`. It serves `http://<ip>/` and `https://<ip>/`, and starts the
+  [sample traffic](#sample-traffic-on-an-evaluation-server).
+* HTTPS needs no domain: Caddy gets a free Let's Encrypt certificate for the IP address and renews it every few days. To add
+  a domain, point its DNS `A` record to the server and run `bash scripts/aws_setup.sh tomato.example.com`.
 * The demo seed creates teams (`customer-support`, `refunds`, `growth-marketing`, `search-ranking`), the routes
   `default`, `cheap`, `fast`, `agent`, `support` (with shadow) and `support-ab` (A/B), the prompts
   `refund-decision` v1/v2 and `refund-agent-system` v1/v2, and a 12-item eval dataset. Keys print once in the
