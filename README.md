@@ -19,16 +19,19 @@ client.chat.completions.create(model="auto", messages=[{"role": "user", "content
 ---
 
 ## Contents
-1. [Architecture](#architecture)
+1. [Architecture](#architecture) (data model and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md))
 2. [Run it](#run-it)
-3. [Try every feature](#try-every-feature)
-4. [API contract and test hooks](#api-contract-and-test-hooks)
-5. [Requirement map](#requirement-map)
-6. [Walkthrough answers](#walkthrough-answers): hot path, circuit breaker, cache correctness, 10x traffic
-7. [Load test (G2)](#load-test-g2)
-8. [Evals (M6)](#evals-m6)
-9. [Testing and CI](#testing-and-ci)
-10. [Design notes and trade-offs](#design-notes-and-trade-offs)
+3. [Test logins](#test-logins)
+4. [Try every feature](#try-every-feature)
+5. [API contract and test hooks](#api-contract-and-test-hooks)
+6. [Feature status](#feature-status)
+7. [Requirement map](#requirement-map)
+8. [Walkthrough answers](#walkthrough-answers): hot path, circuit breaker, cache correctness, 10x traffic
+9. [Load test (G2)](#load-test-g2)
+10. [Evals (M6)](#evals-m6)
+11. [Testing and CI](#testing-and-ci)
+12. [Design notes and trade-offs](#design-notes-and-trade-offs)
+13. [AI usage log](#ai-usage-log)
 
 ---
 
@@ -97,6 +100,18 @@ powershell -File scripts/tunnel.ps1                              # public https:
 * Behind a TLS-inspecting proxy (Zscaler etc.), put the root CA as `deploy/certs/*.crt`; images and Ollama trust it.
 * Native dev without Docker for the apps: `docker compose up -d postgres redis clickhouse`, then `scripts/dev.ps1`
   (or run the uvicorn commands it lists).
+
+---
+
+## Test logins
+
+| What | Login on the live link |
+|---|---|
+| Admin UI (`/`) | None, it opens directly |
+| API (`/v1`) | A team API key. Create one with `curl -s -X POST http://34.57.33.25/api/eval/team -d '{}'`, or in the admin UI under **Teams & keys → New team** |
+| Refund agent (`/agent/`), Grafana (`/grafana/`, read-only), MCP (`/mcp`) | None |
+
+When you run it yourself, the admin UI asks for the `ADMIN_TOKEN` from your `.env`.
 
 ---
 
@@ -179,6 +194,29 @@ Every response carries `X-Tomato-Request-Id`, `-Route`, `-Model`, `-Provider`, `
 
 Other gateway endpoints: `GET /v1/models` (catalog plus `auto` plus `route:*`), `POST /v1/feedback`, `/healthz`, `/readyz`, `/metrics`.
 The control-plane contract is in [`docs/control-plane-api.md`](docs/control-plane-api.md).
+
+---
+
+## Feature status
+
+Every item of the brief is built and works on the live link. "Good to know" lists the limits.
+
+| Item | Status | Good to know |
+|---|---|---|
+| M1 Gateway | Done | Chat completions, model list and feedback. No embeddings or image endpoints |
+| M2 Routing and resilience | Done | The last fallback is a small local model, which can take 10 to 30 s |
+| M3 Budgets and rate limits | Done | A budget can be exceeded by about one request |
+| M4 Semantic cache | Done | Strict on purpose: some rewordings miss rather than risk a wrong answer |
+| M5 Guardrails | Done | Personal data is found by patterns (phone, email, Aadhaar, PAN, UPI, card), not names or addresses |
+| M6 Prompts and evals | Done | Promotion is a manual step after reading the eval |
+| M7 Observability | Done | Traces are kept for 90 days |
+| M8 Reference agent | Done | Works on a mock orders database, which resets when idle |
+| G1 Admin UI | Done | One shared admin token, no user accounts or roles |
+| G2 Load test | Done | Measured on a laptop with a mock provider, not on the live server |
+| G3 Shadow traffic | Done | 25% of the `support` route |
+| Bonus: MCP, A/B routing, Hindi personal data | Done | The MCP tools only read |
+
+Not built: user accounts, HTTPS on the live link, and a spending limit across all teams.
 
 ---
 
@@ -402,3 +440,30 @@ src/tomato/
   mcp_server/ MCP tools
 admin-ui/  deploy/  migrations/  loadtest/  scripts/  tests/  docs/
 ```
+
+---
+
+## AI usage log
+
+I built this project with **GitHub Copilot CLI (Claude models)** as a coding agent. The agent wrote most of the code, tests,
+configuration and documentation. I gave it the brief, decided what to build and what to drop, and set up the deployment.
+
+| Step | AI agent | Me |
+|---|---|---|
+| Design | Proposed the services, data stores and request pipeline | Set the goal and requirements from the brief |
+| Code | Wrote the gateway, control plane, workers, refund agent, MCP server and admin UI | Used the running app and asked for changes, such as no login for evaluators and no separate demo page |
+| Testing | Wrote and ran the unit tests, the smoke test and the load test, and fixed what they found | Decided when it was ready to deploy |
+| Deployment | Wrote the Docker setup and the server script | Created the provider keys and the Google Cloud server, installed the platform and reserved its address |
+| Documentation | Wrote the README, `ARCHITECTURE.md` and the API reference | Asked for the explanations I needed |
+
+Where the AI was wrong, and what showed it:
+
+* **Rate limits counted as outages.** The first circuit breaker treated a 429 as a provider failure, so one busy eval run
+  blocked Groq for every team. A failed smoke test showed it. A 429 now pauses only that model.
+* **Missing answers counted as wrong answers.** In the first eval run, 8 of 24 Groq calls failed and were scored as wrong.
+  Errors now have their own column, and calls are spaced.
+* **A wrong guess about the free quota.** The sample traffic was planned for 1,000 Groq requests a day. The real limit is 100
+  per model, so it now sends one scenario an hour.
+
+Models also run inside the product: they answer the requests, decide unclear blocked topics and compare shadow answers. A
+local embedding model serves the semantic cache and the topic check.
