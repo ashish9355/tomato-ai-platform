@@ -16,11 +16,12 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 
-PII_TYPES = ("CARD", "AADHAAR", "PAN", "EMAIL", "UPI", "PHONE")
+PII_TYPES = ("CARD", "AADHAAR", "PAN", "EMAIL", "UPI", "PHONE","IFSC")
 
 _EMAIL = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?![\w-])")
 _UPI = re.compile(r"(?<![\w.+-])[A-Za-z0-9._-]{2,}@[A-Za-z]{2,}(?![\w.@-])")
 _PAN = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{5}[0-9]{4}[A-Za-z](?![A-Za-z0-9])")
+_IFSC = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{4}0[A-Za-z0-9]{6}(?![A-Za-z0-9])")
 _CARD = re.compile(r"(?<![\d-])(?:\d{13,19}|\d{4}(?:[ -]\d{4}){3}(?:[ -]\d{1,3})?)(?!\d)")
 _AADHAAR = re.compile(r"(?<!\d)(?<!\d[ -])\d{4}[ -]?\d{4}[ -]?\d{4}(?!\d)(?![ -]\d{4})")
 _PHONE_IN = re.compile(r"(?<![\d+])(?:(?:\+|00)?91[ -]*|0)?[6-9](?:[ -]?\d){9}(?!\d)(?!-\d)")
@@ -147,6 +148,8 @@ def detect(text: str) -> list[Span]:
         add(m.start(), m.end(), "AADHAAR", re.sub(r"\D", "", m.group()))
     for m in _PHONE_INTL.finditer(norm):
         add(m.start(), m.end(), "PHONE", re.sub(r"\D", "", m.group()))
+    for m in _IFSC.finditer(norm):
+        add(m.start(), m.end(), "IFSC", m.group().upper())
     for m in _PAN.finditer(norm):
         add(m.start(), m.end(), "PAN", m.group().upper())
     for m in _UPI.finditer(norm):
@@ -201,7 +204,8 @@ class PIIVault:
         return sum(self.counts.values())
 
 
-_PLACEHOLDER = re.compile(r"\[(?:CARD|AADHAAR|PAN|EMAIL|UPI|PHONE)_\d+\]")
+_PLACEHOLDER = re.compile(r"\[(?:CARD|AADHAAR|PAN|EMAIL|UPI|PHONE|IFSC)_\d+\]")
+
 
 
 class StreamRestorer:

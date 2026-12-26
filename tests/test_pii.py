@@ -10,7 +10,14 @@ def test_indian_phone_formats():
     for t in ["call 9876543210", "call +91 98765 43210", "call 098765-43210", "call +91-9876543210"]:
         assert kinds(t) == ["PHONE"], t
 
-
+def test_ifsc_bank_codes():
+    assert kinds("send the refund to HDFC0001234") == ["IFSC"]
+    assert kinds("barb0vjring") == ["IFSC"]
+    assert kinds("HDFC1001234") == []
+    v = PIIVault()
+    hidden = v.redact("my code is HDFC0001234")
+    assert hidden == "my code is [IFSC_1]"              # what the AI model sees
+    assert v.restore(hidden) == "my code is HDFC0001234"   # what the customer sees
 def test_email_aadhaar_pan_upi_card():
     assert kinds("mail me at a.b+x@example.co.in") == ["EMAIL"]
     assert kinds("aadhaar 2345 6789 0123") == ["AADHAAR"]
