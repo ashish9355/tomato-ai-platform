@@ -261,7 +261,7 @@ its own, so more copies can run behind Caddy.
 Known limits of this version:
 
 * One shared admin token; no user accounts or roles.
-* The live link is plain HTTP on one server.
+* The live link is one server, so it stops when that server stops.
 * The provider keys are free ones: Groq allows 100 requests per model and day. After that, other models answer.
 * No spending limit across all teams together.
 * `POST /api/eval/team` creates keys without a login. The automated tests need it; switch it off with

@@ -8,7 +8,8 @@ This project puts **one OpenAI-compatible gateway** in front of all providers. A
 budgets, caching, guardrails and traces. Around it there is an admin UI, a prompt registry with evals, and a
 **refund agent** that uses the whole platform the way a real team would.
 
-> **Live:** <http://34.57.33.25/> (admin UI at `/`, gateway at `/v1`, agent at `/agent/`, Grafana at `/grafana/`, MCP at `/mcp`).
+> **Live:** <https://34.57.33.25/> (admin UI at `/`, gateway at `/v1`, agent at `/agent/`, Grafana at `/grafana/`, MCP at `/mcp`).
+> The same server also answers at <https://tomato-34-57-33-25.nip.io/>, in case your network blocks links to bare IP addresses.
 > No login needed. [Try every feature](#try-every-feature) has the steps.
 > Providers: **Groq** (`gpt-oss-120b`, `qwen3.8-27b`, `gpt-oss-20b`), **Google Gemini** (`gemini-3.5-flash-lite`,
 > `gemini-3.1-flash-lite`) and a local **Ollama** `qwen2.5:3b` as the last resort.
@@ -114,7 +115,7 @@ powershell -File scripts/tunnel.ps1                              # public https:
 | What | Login on the live link |
 |---|---|
 | Admin UI (`/`) | None, it opens directly |
-| API (`/v1`) | A team API key. Create one with `curl -s -X POST http://34.57.33.25/api/eval/team -d '{}'`, or in the admin UI under **Teams & keys → New team** |
+| API (`/v1`) | A team API key. Create one with `curl -s -X POST https://34.57.33.25/api/eval/team -d '{}'`, or in the admin UI under **Teams & keys → New team** |
 | Refund agent (`/agent/`), Grafana (`/grafana/`, read-only), MCP (`/mcp`) | None |
 
 When you run it yourself, the admin UI asks for the `ADMIN_TOKEN` from your `.env`.
@@ -123,10 +124,10 @@ When you run it yourself, the admin UI asks for the `ADMIN_TOKEN` from your `.en
 
 ## Try every feature
 
-`uv run python scripts/smoke.py --base http://34.57.33.25` checks the whole API (M1 to M5) in about a minute. By hand:
+`uv run python scripts/smoke.py --base https://34.57.33.25` checks the whole API (M1 to M5) in about a minute. By hand:
 
 ```bash
-BASE=http://34.57.33.25          # or http://localhost:8080 when you run it yourself
+BASE=https://34.57.33.25         # or http://localhost:8080 when you run it yourself
 team() { curl -s -X POST $BASE/api/eval/team -d "$1" | sed 's/.*"api_key":"\([^"]*\)".*/\1/'; }
 ask() { q=$1; shift; curl -si $BASE/v1/chat/completions -H "Authorization: Bearer $KEY" "$@" \
         -d "{\"model\": \"auto\", \"messages\": [{\"role\": \"user\", \"content\": \"$q\"}]}"; echo; }
@@ -222,7 +223,7 @@ Every item of the brief is built and works on the live link. "Good to know" list
 | G3 Shadow traffic | Done | 25% of the `support` route |
 | Bonus: MCP, A/B routing, Hindi personal data | Done | The MCP tools only read |
 
-Not built: user accounts, HTTPS on the live link, and a spending limit across all teams.
+Not built: user accounts, and a spending limit across all teams.
 
 ---
 
